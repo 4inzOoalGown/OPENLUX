@@ -177,14 +177,19 @@ export function LibraryDialog({ onClose }: { onClose: () => void }) {
     <Modal title={`Leuchtenbibliothek (${own.length} eigene, ${lib.length - own.length} generische)`} onClose={onClose} wide>
       <p className="muted">Die Bibliothek bleibt auf diesem PC und steht in jedem Projekt zur Verfügung. Leuchten, die du ins Projekt lädst, landen automatisch auch hier.</p>
       <div className="row2">
-        <button className="btn sm" onClick={() => importLumToLibrary(false)}>Dateien hinzufügen (LDT, IES, ZPF, ZIP)</button>
+        <button className="btn sm" onClick={() => importLumToLibrary(false)}>Dateien hinzufügen (LDT, IES, GLDF, ZPF, ZIP)</button>
         <button className="btn sm" onClick={() => importLumToLibrary(true)}>Ganzen Ordner hinzufügen</button>
         <button className="btn sm" onClick={() => setLinks(!links)}>{links ? 'Herstellerseiten ausblenden' : 'Herstellerseiten'}</button>
       </div>
       {links && (
         <div className="makers">
-          <p className="muted">Leuchtendaten holst du dir auf der Herstellerseite: Leuchte suchen, Produktseite öffnen, bei den Downloads die Datei <b>LDT</b> (EULUMDAT) oder <b>IES</b> speichern. ZIP-Pakete und ganze Ordner kannst du direkt übernehmen oder ins Programmfenster ziehen. Die Links öffnen deinen Browser, der Lichtplaner selbst bleibt offline.</p>
-          <div className="mk">{MAKER_LINKS.map((m) => <a key={m.name} href={m.url} target="_blank" rel="noreferrer" title={m.note}><b>{m.name}</b><small>{m.note}</small></a>)}</div>
+          <p className="muted">Leuchtendaten holst du dir auf der Herstellerseite: Leuchte suchen, Produktseite öffnen, bei den Downloads die Datei <b>LDT</b> (EULUMDAT) oder <b>IES</b> speichern, bei Zumtobel die Produktdatei (Z→), bei neueren Herstellern oft eine GLDF-Datei. ZIP-Pakete und ganze Ordner kannst du direkt übernehmen oder ins Programmfenster ziehen. Die Links öffnen deinen Browser, der Lichtplaner selbst bleibt offline.</p>
+          {[...new Set(MAKER_LINKS.map((m) => m.group))].map((g) => (
+            <div key={g}>
+              <h3 className="mkh">{g}</h3>
+              <div className="mk">{MAKER_LINKS.filter((m) => m.group === g).map((m) => <a key={m.name} href={m.url} target="_blank" rel="noreferrer" title={m.note}><b>{m.name}</b><small>{m.note}</small></a>)}</div>
+            </div>
+          ))}
         </div>
       )}
       <div className="g2">

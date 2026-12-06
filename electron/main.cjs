@@ -142,7 +142,7 @@ function zipEntries(buf, zipName) {
     const raw = buf.slice(start, start + csize);
     try {
       if (LUM_RE.test(name)) out.push({ name: path.basename(name), from: zipName, data: method === 8 ? zlib.inflateRawSync(raw) : raw });
-      else if (/\.zip$/i.test(name) && out.length < 5000) out.push(...zipEntries(method === 8 ? zlib.inflateRawSync(raw) : raw, name));
+      else if (/\.(zip|gldf)$/i.test(name) && out.length < 5000) out.push(...zipEntries(method === 8 ? zlib.inflateRawSync(raw) : raw, name));
     } catch { /* skip broken entry */ }
   }
   return out;
@@ -152,12 +152,12 @@ function collect(file, out) {
   let st; try { st = fs.statSync(file); } catch { return; }
   if (st.isDirectory()) { for (const f of fs.readdirSync(file)) collect(path.join(file, f), out); return; }
   if (LUM_RE.test(file)) out.push({ name: path.basename(file), from: path.dirname(file), data: fs.readFileSync(file) });
-  else if (/\.zip$/i.test(file) && st.size < 300e6) out.push(...zipEntries(fs.readFileSync(file), path.basename(file)));
+  else if (/\.(zip|gldf)$/i.test(file) && st.size < 300e6) out.push(...zipEntries(fs.readFileSync(file), path.basename(file)));
 }
 ipcMain.handle('open-lum', async (_e, opts) => {
   const r = await dialog.showOpenDialog(win, opts?.folder
     ? { title: 'Ordner mit Leuchtendaten wählen', properties: ['openDirectory'] }
-    : { title: 'Leuchtendaten laden', filters: [{ name: 'Leuchtendaten (LDT, IES, ZPF, ZIP)', extensions: ['ldt', 'ies', 'zpf', 'zip'] }], properties: ['openFile', 'multiSelections'] });
+    : { title: 'Leuchtendaten laden', filters: [{ name: 'Leuchtendaten (LDT, IES, GLDF, ZPF, ZIP)', extensions: ['ldt', 'ies', 'gldf', 'zpf', 'zip'] }], properties: ['openFile', 'multiSelections'] });
   if (r.canceled || !r.filePaths.length) return null;
   const out = [];
   for (const f of r.filePaths) collect(f, out);

@@ -21,7 +21,7 @@ const r = await ev(`(async () => {
   const lib = await L.loadLibrary();
   const stored = JSON.parse(await window.lp.libLoad()).length;
   const info = ok.map((t) => t.maker + ' | ' + t.name + ' | ' + Math.round(t.flux) + ' lm | ' + t.watt + ' W | sym ' + t.phot.sym + ' | ' + t.phot.cs.length + ' C-Ebenen');
-  await L.removeFromLibrary(lib.filter((t) => t.maker === 'Testwerk Licht AG' || /TESTWERK/.test(t.name)).map((t) => t.id));
+  await L.removeFromLibrary(lib.filter((t) => t.maker === 'Testwerk Licht AG' || /TESTWERK|Testwerk/i.test(t.name) || t.maker === 'Prolicht').map((t) => t.id));
   const after = JSON.parse(await window.lp.libLoad()).length;
   return { zipEntries: files.map((f) => f.name), bad, info, before, added, duplicatesSkipped: again === 0, stored, afterCleanup: after };
 })()`);

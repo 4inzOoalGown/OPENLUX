@@ -58,25 +58,40 @@ export function parseLumFiles(files: RawLumFile[]): { ok: LumType[]; bad: string
   return { ok, bad };
 }
 
-const MAKERS = ['Zumtobel', 'Regent', 'Ribag', 'Trilux', 'Waldmann', 'Thorn', 'XAL', 'Nimbus', 'Fagerhult', 'Glamox', 'Philips', 'Signify', 'Ledvance', 'Osram', 'Siteco', 'Performance in Lighting', 'Molto Luce', 'Steinel', 'Hoffmeister', 'ERCO', 'iGuzzini', 'Sammode'];
+const MAKERS = ['Zumtobel', 'Regiolux', 'Regent', 'Belux', 'Neuco', 'RZB', 'LTS', 'Prolicht', 'Barthelme', 'Ribag', 'Trilux', 'Waldmann', 'Thorn', 'XAL', 'Nimbus', 'Fagerhult', 'Glamox', 'Philips', 'Signify', 'Ledvance', 'Osram', 'Siteco', 'Performance in Lighting', 'Molto Luce', 'Steinel', 'Hoffmeister', 'ERCO', 'iGuzzini', 'Sammode'];
 function guessMaker(from: string) {
   const f = from.toLowerCase();
   return MAKERS.find((m) => f.includes(m.toLowerCase())) || '';
 }
 
-export const MAKER_LINKS: { name: string; url: string; note: string }[] = [
-  { name: 'Zumtobel', url: 'https://www.zumtobel.com/com-de/produkte.html', note: 'Produktfamilie öffnen, Artikelliste aufklappen, bei jeder Leuchte auf „Z→“ klicken (.zpf), die Dateien ins Programm ziehen' },
-  { name: 'Regent (CH)', url: 'https://www.regent.ch', note: 'Produktseite, Downloads, EULUMDAT' },
-  { name: 'Ribag (CH)', url: 'https://www.ribag.com', note: 'Produktseite, Downloads, LDT' },
-  { name: 'Trilux', url: 'https://www.trilux.com', note: 'Produktseite, Lichttechnische Daten' },
-  { name: 'Waldmann', url: 'https://www.waldmann.com', note: 'Produktseite, Downloads' },
-  { name: 'Thorn', url: 'https://www.thornlighting.com', note: 'Produktseite, Photometrie' },
-  { name: 'XAL', url: 'https://www.xal.com', note: 'Produktseite, Downloads' },
-  { name: 'Nimbus', url: 'https://www.nimbus-group.com', note: 'Produktseite, Downloads' },
-  { name: 'Fagerhult', url: 'https://www.fagerhult.com', note: 'Produktseite, Downloads' },
-  { name: 'Glamox', url: 'https://www.glamox.com', note: 'Produktseite, Downloads' },
-  { name: 'Signify / Philips', url: 'https://www.lighting.philips.com', note: 'Produktseite, Photometrie' },
-  { name: 'Ledvance', url: 'https://www.ledvance.com', note: 'Produktseite, Downloads' },
+export const MAKER_LINKS: { name: string; url: string; note: string; group: string }[] = [
+  { group: 'Geprüft', name: 'Zumtobel', url: 'https://www.zumtobel.com/com-de/produkte.html', note: 'Produktfamilie öffnen, Artikelliste aufklappen, bei jeder Leuchte „Z→“ klicken (.zpf)' },
+  { group: 'Geprüft', name: 'Regiolux', url: 'https://www.regiolux.de/de/produktgruppe', note: 'Produkt und Ausführung wählen, unten „EULUMDAT Datei“ (LDT) oder „IES Datei“' },
+  { group: 'Sammlungen', name: 'Relux Leuchtensuche', url: 'https://relux.com/de/search/luminaires', note: 'Leuchten vieler Marken an einem Ort; Datenformat je nach Hersteller' },
+  { group: 'Sammlungen', name: 'GLDF (DIALux und Relux)', url: 'https://gldf.io', note: 'Neuer Standard: GLDF-Dateien enthalten die LDT/IES-Daten und lassen sich direkt laden' },
+  { group: 'Schweiz', name: 'Regent', url: 'https://www.regent.ch', note: 'Produktseite, Downloads, EULUMDAT' },
+  { group: 'Schweiz', name: 'Ribag', url: 'https://www.ribag.com', note: 'Produktseite, Downloads, LDT' },
+  { group: 'Schweiz', name: 'Belux', url: 'https://www.belux.com', note: 'Produktseite, Downloads' },
+  { group: 'Schweiz', name: 'Neuco', url: 'https://www.neuco.ch', note: 'Produktseite, Downloads' },
+  { group: 'Deutschland und Österreich', name: 'Trilux', url: 'https://www.trilux.com', note: 'Produktseite, Downloads, Lichttechnische Daten' },
+  { group: 'Deutschland und Österreich', name: 'Siteco', url: 'https://www.siteco.com', note: 'Produktseite, Downloads' },
+  { group: 'Deutschland und Österreich', name: 'RZB', url: 'https://www.rzb.de', note: 'Produktseite, Downloads' },
+  { group: 'Deutschland und Österreich', name: 'LTS', url: 'https://www.lts-licht.de', note: 'Produktseite, Downloads' },
+  { group: 'Deutschland und Österreich', name: 'Waldmann', url: 'https://www.waldmann.com', note: 'Produktseite, Downloads' },
+  { group: 'Deutschland und Österreich', name: 'ERCO', url: 'https://www.erco.com', note: 'Produktseite, Planungsdaten' },
+  { group: 'Deutschland und Österreich', name: 'Hoffmeister', url: 'https://www.hoffmeister.de', note: 'Produktseite, Downloads' },
+  { group: 'Deutschland und Österreich', name: 'Prolicht', url: 'https://www.prolicht.at', note: 'Konfigurator, Download als GLDF, LDT oder IES' },
+  { group: 'Deutschland und Österreich', name: 'XAL', url: 'https://www.xal.com', note: 'Produktseite, Downloads' },
+  { group: 'Deutschland und Österreich', name: 'Molto Luce', url: 'https://www.moltoluce.com', note: 'Produktseite, Downloads' },
+  { group: 'Deutschland und Österreich', name: 'Barthelme', url: 'https://barthelme.de/en/downloads_en/', note: 'Downloads, EULUMDAT' },
+  { group: 'International', name: 'Thorn', url: 'https://www.thornlighting.com', note: 'Produktseite, Photometrie' },
+  { group: 'International', name: 'Performance in Lighting', url: 'https://www.performanceinlighting.com', note: 'Produktseite, Downloads' },
+  { group: 'International', name: 'iGuzzini', url: 'https://www.iguzzini.com', note: 'Produktseite, Downloads' },
+  { group: 'International', name: 'Fagerhult', url: 'https://www.fagerhult.com', note: 'Produktseite, Downloads' },
+  { group: 'International', name: 'Glamox', url: 'https://www.glamox.com', note: 'Produktseite, Downloads' },
+  { group: 'International', name: 'Nimbus', url: 'https://www.nimbus-group.com', note: 'Produktseite, Downloads' },
+  { group: 'International', name: 'Signify / Philips', url: 'https://www.lighting.philips.com', note: 'Produktseite, Photometrie' },
+  { group: 'International', name: 'Ledvance', url: 'https://www.ledvance.com', note: 'Produktdatenblatt, Downloads' },
 ];
 
 /** built-in generic luminaires, always shown in the library, not removable */

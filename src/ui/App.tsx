@@ -145,7 +145,7 @@ export default function App() {
       {edit && <LumEditor type={edit.t} onClose={() => setEdit(null)} />}
       {scale && <ScaleDialog a={scale.a} b={scale.b} onClose={() => setScale(null)} />}
       {libOpen && <LibraryDialog onClose={() => setLibOpen(false)} />}
-      {dragging && <div className="dropzone">Loslassen: Leuchtendaten (LDT, IES, ZIP), Grundriss (DWG, DXF) oder Projekt (LPJ)</div>}
+      {dragging && <div className="dropzone">Loslassen: Leuchtendaten (LDT, IES, GLDF, ZPF, ZIP), Grundriss (DWG, DXF) oder Projekt (LPJ)</div>}
     </div>
   );
 }

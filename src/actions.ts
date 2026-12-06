@@ -129,13 +129,13 @@ export function addFromLibrary(t: LumType) {
 /** files dropped onto the window: luminaire data, plans or projects */
 export async function handleDrop(files: File[], onPlan: (name: string, data: CadData) => void) {
   const paths = files.map((f) => window.lp.pathOf(f)).filter(Boolean);
-  const lum = paths.filter((p) => /\.(ldt|ies|zpf|zip)$/i.test(p));
+  const lum = paths.filter((p) => /\.(ldt|ies|gldf|zpf|zip)$/i.test(p));
   const plan = paths.find((p) => /\.(dwg|dxf)$/i.test(p));
   const proj = paths.find((p) => /\.lpj$/i.test(p));
   if (lum.length) await takeLumFiles(await window.lp.readLumPaths(lum), true);
   if (plan) { const f = await window.lp.readFile(plan); if (f) { const r = await parsePlan(f.name, f.data); if (r) onPlan(r.name, r.data); } }
   if (proj) await openPath(proj);
-  if (!lum.length && !plan && !proj) status('Diese Dateien kann der Lichtplaner nicht öffnen (LDT, IES, ZPF, ZIP, DWG, DXF, LPJ)');
+  if (!lum.length && !plan && !proj) status('Diese Dateien kann der Lichtplaner nicht öffnen (LDT, IES, GLDF, ZPF, ZIP, DWG, DXF, LPJ)');
 }
 
 export function saveType(t: LumType) {
