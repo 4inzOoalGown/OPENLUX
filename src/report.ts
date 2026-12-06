@@ -42,14 +42,16 @@ export function buildReport(p: Project): string {
   .muted{color:#555;font-size:9pt}.room{page-break-before:always}.ok{color:#1d7a39;font-weight:600}.bad{color:#c01628;font-weight:600}.two{display:flex;gap:16pt;align-items:flex-start}.two>*{flex:1}img{max-width:100%}
   .vals td,.vals th{font-size:7.5pt;padding:1.5pt 3pt;text-align:center}</style></head><body>`;
   h += `<h1>Lichtberechnung</h1><p><b>${esc(p.name)}</b><br>${date}</p>`;
-  h += `<h2>Übersicht</h2><table><thead><tr><th>Geschoss</th><th>Raum</th><th>Fläche</th><th>Leuchten</th><th>Ēm</th><th>gefordert</th><th>U0</th><th>Leistung</th><th>W/m²</th></tr></thead><tbody>`;
+  h += `<h2>Übersicht</h2><table><thead><tr><th>Geschoss</th><th>Raum</th><th>Fläche</th><th>Leuchten</th><th>Ēm</th><th>gefordert</th><th>U0</th><th>UGR max</th><th>Leistung</th><th>W/m²</th></tr></thead><tbody>`;
   let tA = 0, tP = 0, tN = 0;
   for (const f of p.floors) for (const r of p.rooms.filter((x) => x.floorId === f.id)) {
     const res = p.results[r.id];
     if (res) { tA += res.area; tP += res.power; tN += res.n; }
-    h += `<tr><td>${esc(f.name)}</td><td>${esc(r.name)}</td><td>${res ? fmt(res.area, 1) + ' m²' : '–'}</td><td>${res ? res.n : '–'}</td><td class="${res ? (res.Em >= r.targetEm ? 'ok' : 'bad') : ''}">${res ? fmt(res.Em) + ' lx' : 'nicht berechnet'}</td><td>${fmt(r.targetEm)} lx</td><td class="${res ? (res.U0 >= r.targetU0 ? 'ok' : 'bad') : ''}">${res ? fmt(res.U0, 2) : '–'}</td><td>${res ? fmt(res.power) + ' W' : '–'}</td><td>${res ? fmt(res.power / res.area, 1) : '–'}</td></tr>`;
+    const um = res?.ugr?.length ? Math.max(...res.ugr.map((u) => u.ugr ?? 0)) : null, lim = r.ugrLimit ?? 19;
+    const ugrCell = `<td class="${um == null ? '' : um <= lim ? 'ok' : 'bad'}">${um == null ? '–' : um < 10 ? '< 10' : fmt(um, 1)}</td>`;
+    h += `<tr><td>${esc(f.name)}</td><td>${esc(r.name)}</td><td>${res ? fmt(res.area, 1) + ' m²' : '–'}</td><td>${res ? res.n : '–'}</td><td class="${res ? (res.Em >= r.targetEm ? 'ok' : 'bad') : ''}">${res ? fmt(res.Em) + ' lx' : 'nicht berechnet'}</td><td>${fmt(r.targetEm)} lx</td><td class="${res ? (res.U0 >= r.targetU0 ? 'ok' : 'bad') : ''}">${res ? fmt(res.U0, 2) : '–'}</td>${ugrCell}<td>${res ? fmt(res.power) + ' W' : '–'}</td><td>${res ? fmt(res.power / res.area, 1) : '–'}</td></tr>`;
   }
-  h += `<tr><td><b>Total</b></td><td></td><td><b>${fmt(tA, 1)} m²</b></td><td><b>${tN}</b></td><td></td><td></td><td></td><td><b>${fmt(tP)} W</b></td><td><b>${tA ? fmt(tP / tA, 1) : '–'}</b></td></tr></tbody></table>`;
+  h += `<tr><td><b>Total</b></td><td></td><td><b>${fmt(tA, 1)} m²</b></td><td><b>${tN}</b></td><td></td><td></td><td></td><td></td><td><b>${fmt(tP)} W</b></td><td><b>${tA ? fmt(tP / tA, 1) : '–'}</b></td></tr></tbody></table>`;
   h += `<h2>Leuchten</h2>`;
   for (const t of usedTypes) {
     const n = p.lums.filter((l) => l.typeId === t.id).length;
@@ -61,6 +63,10 @@ export function buildReport(p: Project): string {
     h += `<div class="room"><h2>${esc(r.name)} <span class="muted">${esc(f.name)}</span></h2>`;
     h += `<div class="two"><table><tbody><tr><td>Fläche</td><td>${fmt(res.area, 2)} m²</td></tr><tr><td>Raumhöhe</td><td>${fmt(r.height, 2)} m</td></tr><tr><td>Nutzebene, Randzone</td><td>${fmt(r.workplane, 2)} m, ${fmt(r.border, 2)} m</td></tr><tr><td>Reflexionsgrade Decke, Wände, Boden</td><td>${fmt(r.rc * 100)} %, ${fmt(r.rw * 100)} %, ${fmt(r.rf * 100)} %</td></tr><tr><td>Wartungsfaktor</td><td>${fmt(r.mf, 2)}</td></tr><tr><td>Leuchten</td><td>${res.n}, ${fmt(res.power)} W</td></tr></tbody></table>`;
     h += `<table><tbody><tr><td>Ēm (Wartungswert)</td><td class="${res.Em >= r.targetEm ? 'ok' : 'bad'}">${fmt(res.Em)} lx (gefordert ${fmt(r.targetEm)})</td></tr><tr><td>Emin, Emax</td><td>${fmt(res.Emin)} lx, ${fmt(res.Emax)} lx</td></tr><tr><td>U0 = Emin/Ēm</td><td class="${res.U0 >= r.targetU0 ? 'ok' : 'bad'}">${fmt(res.U0, 2)} (gefordert ${fmt(r.targetU0, 2)})</td></tr><tr><td>Emin/Emax</td><td>${fmt(res.Ud, 2)}</td></tr><tr><td>Leistungsdichte</td><td>${fmt(res.power / res.area, 2)} W/m², ${fmt(res.power / res.area / (res.Em / 100), 2)} W/m²/100 lx</td></tr></tbody></table></div>`;
+    if (res.ugr?.length) {
+      const lim = r.ugrLimit ?? 19;
+      h += `<h3>UGR-Blendung (Grenzwert ${fmt(lim)})</h3><table><thead><tr><th>Beobachter</th><th>Position x / y</th><th>Augenhöhe</th><th>Blickrichtung</th><th>Lb</th><th>UGR</th></tr></thead><tbody>${res.ugr.map((u, i) => `<tr><td>${i + 1}</td><td>${fmt(u.x, 2)} / ${fmt(u.y, 2)} m</td><td>${fmt(u.h, 2)} m</td><td>${fmt(u.dir)}°</td><td>${fmt(u.Lb, 1)} cd/m²</td><td class="${u.ugr != null && u.ugr > lim ? 'bad' : 'ok'}">${u.ugr == null ? '< 10' : fmt(u.ugr, 1)}</td></tr>`).join('')}</tbody></table><p class="muted">UGR nach CIE 117 mit Neuwerten, Hintergrundleuchtdichte aus dem Indirektlicht am Auge, Positionsindex nach Guth (Näherungsformel).</p>`;
+    }
     h += `<h3>Falschfarben und Rasterwerte auf der Nutzebene (lx)</h3><img src="${planPng(p, r, res)}">`;
     h += `<h3>Flächen</h3><table><thead><tr><th>Fläche</th><th>ρ</th><th>Ē</th><th>Emin</th><th>Emax</th><th>L̄ cd/m²</th></tr></thead><tbody>${res.surfaces.map((s) => `<tr><td>${s.name}</td><td>${fmt(s.rho * 100)} %</td><td>${fmt(s.E)} lx</td><td>${fmt(s.Emin)} lx</td><td>${fmt(s.Emax)} lx</td><td>${fmt(s.L, 1)}</td></tr>`).join('')}</tbody></table>`;
     const gx = res.grid.xs, gy = res.grid.ys;

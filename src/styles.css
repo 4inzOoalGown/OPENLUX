@@ -91,3 +91,6 @@ small.bad,b.bad,.bad{color:var(--bad)}
 .scrollbox{max-height:300px;overflow:auto;border:1px solid var(--line);border-radius:5px}
 .cell{width:90px;height:26px;border:1px solid var(--line);border-radius:4px;padding:0 6px;text-align:right}
 .grow{flex:1}
+
+.tbl.obs td{padding:2px 4px}
+.tbl.obs .fld input{height:28px}

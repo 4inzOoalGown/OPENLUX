@@ -3,7 +3,7 @@ import type { Floor, Lum, LumType, Project, Room, RoomResult, Underlay } from '.
 import { b64ToF32, b64ToU16, f32ToB64, u16ToB64, uid } from './util';
 import { genericTypes } from './photometry';
 
-export type Tool = 'select' | 'room' | 'rect' | 'lum' | 'scale';
+export type Tool = 'select' | 'room' | 'rect' | 'lum' | 'obs' | 'scale';
 export type Sel = { kind: 'room' | 'lum' | 'type' | 'underlay' | 'floor'; id: string } | null;
 
 export interface UIState {

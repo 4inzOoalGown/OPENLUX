@@ -1,6 +1,6 @@
 import { store, serialize, deserialize, newProject, dropResults, upd } from './store';
 import type { Lum, LumType, Project, Room, RoomResult, Underlay, V2 } from './types';
-import { bbox, ccw, distToPoly, inside, labelPoint } from './geometry';
+import { bbox, ccw, distToPoly, inside, labelPoint, standardObservers } from './geometry';
 import { parseLumFile, compile } from './photometry';
 import { decodeText, uid } from './util';
 import { runCalc } from './calc/client';
@@ -125,7 +125,7 @@ export function createRoom(poly: V2[]) {
   const n = p.rooms.filter((r) => r.floorId === f.id).length + 1;
   const room: Room = {
     id: uid('r'), floorId: f.id, name: `Raum ${n}`, poly: ccw(poly), height: f.height, workplane: 0.8, border: 0.5,
-    rc: 0.7, rw: 0.5, rf: 0.2, mf: 0.8, targetEm: 500, targetU0: 0.6,
+    rc: 0.7, rw: 0.5, rf: 0.2, mf: 0.8, targetEm: 500, targetU0: 0.6, ugrLimit: 19, observers: [],
   };
   store.edit((q) => ({ ...q, rooms: [...q.rooms, room] }));
   store.ui({ sel: { kind: 'room', id: room.id }, tool: 'select', status: `${room.name} erstellt` });
@@ -242,7 +242,8 @@ export async function calculate(roomIds: string[], quality: number) {
       const types = p.types.filter((t) => lums.some((l) => l.typeId === t.id));
       if (!lums.length) { errs.push(`${r.name}: keine Leuchten`); tick(r.id, 1); continue; }
       try {
-        const res = await runCalc({ room: r, lums: lums.map((l) => ({ x: l.x, y: l.y, z: l.z, rot: l.rot, typeId: l.typeId })), types, quality }, (f) => tick(r.id, f));
+        const room = r.observers?.length ? r : { ...r, observers: standardObservers(r.poly) };
+        const res = await runCalc({ room, lums: lums.map((l) => ({ x: l.x, y: l.y, z: l.z, rot: l.rot, typeId: l.typeId })), types, quality }, (f) => tick(r.id, f));
         done.push(res);
       } catch (e) { errs.push(`${r.name}: ${(e as Error).message}`); }
       tick(r.id, 1);
@@ -254,3 +255,16 @@ export async function calculate(roomIds: string[], quality: number) {
 }
 
 export function roomLabelPoint(r: Room) { return labelPoint(r.poly); }
+
+// ------------- UGR observers
+export function addObserver(x: number, y: number) {
+  const p = P(), r = roomAt(p, U().floorId, x, y);
+  if (!r) { status('Beobachter in einen Raum setzen'); return; }
+  const [cx, cy] = labelPoint(r.poly);
+  const dir = Math.hypot(cx - x, cy - y) > 0.1 ? Math.atan2(cy - y, cx - x) * 180 / Math.PI : 0;
+  store.edit((q) => dropResults({ ...q, rooms: q.rooms.map((x0) => (x0.id === r.id ? { ...x0, observers: [...(x0.observers || []), { x, y, h: 1.2, dir: Math.round(dir) }] } : x0)) }, [r.id]));
+  store.ui({ sel: { kind: 'room', id: r.id }, status: 'UGR-Beobachter gesetzt, Blick zur Raummitte' });
+}
+export function setStandardObservers(roomId: string) {
+  store.edit((q) => dropResults({ ...q, rooms: q.rooms.map((r) => (r.id === roomId ? { ...r, observers: standardObservers(r.poly) } : r)) }, [roomId]));
+}

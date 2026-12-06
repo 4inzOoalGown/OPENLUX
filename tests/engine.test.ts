@@ -1,4 +1,4 @@
-import { calcRoom } from '../src/calc/engine';
+import { calcRoom, guthIndex } from '../src/calc/engine';
 import { manualPhot, parseLDT, compile } from '../src/photometry';
 import type { LumType, Room } from '../src/types';
 
@@ -69,6 +69,35 @@ for (const poly of [[[0, 0], [8, 0], [8, 6], [0, 6]], [[0, 0], [8, 0], [8, 3], [
   const res = calcRoom({ room: room([[0, 0], [8, 0], [8, 6], [0, 6]], { rc: 0.7, rw: 0.5, rf: 0.2, mf: 0.8 }), lums, types: [t], quality: 1 });
   check('Büro 8 × 6 m, 12 Panels, Ēm', res.Em, 596, 2);
   console.log(`     Emin ${res.Emin.toFixed(0)}, Emax ${res.Emax.toFixed(0)}, U0 ${res.U0.toFixed(2)}, ${res.patches} Patches, ${res.seconds.toFixed(2)} s`);
+}
+
+// 6) UGR: Guth position index against the CIE 117 table (straight ahead, H/R = 0.5 -> 2.86)
+check('Guth-Index H/R 0.5, T/R 0', guthIndex(0, Math.atan(0.5) * 180 / Math.PI), 2.86, 2);
+check('Guth-Index im Blickzentrum', guthIndex(0, 0), 1, 0.001);
+
+// 7) UGR: engine sum against an independent hand calculation for one luminaire, and plausibility for an office
+{
+  const t = type('p', 3600, 'lambert', 0.6, 0.6);
+  const obs = { x: 4, y: 0.6, h: 1.2, dir: 90 };
+  const res = calcRoom({ room: room([[0, 0], [8, 0], [8, 6], [0, 6]], { rc: 0.7, rw: 0.5, rf: 0.2, observers: [obs] }), lums: [{ x: 4, y: 3, z: 2.95, rot: 0, typeId: 'p' }], types: [t], quality: 1 });
+  const u = res.ugr![0];
+  const dx = 4 - 4, dy = 3 - 0.6, dz = 2.95 - 1.2, r = Math.hypot(dx, dy, dz);
+  const cg = dz / r, I0 = 3600 / Math.PI, I = I0 * cg, Ap = 0.36 * cg;
+  const beta = Math.acos(dy / r) * 180 / Math.PI, p = guthIndex(0, beta);
+  const want = 8 * Math.log10(0.25 / u.Lb * (I * I / (Ap * r * r)) / (p * p));
+  check('UGR eine Leuchte gegen Handrechnung', u.ugr!, want, 0.1);
+
+  const lums = [];
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) lums.push({ x: (i + 0.5) * 2, y: (j + 0.5) * 2, z: 2.95, rot: 0, typeId: 'p' });
+  const office = calcRoom({ room: room([[0, 0], [8, 0], [8, 6], [0, 6]], { rc: 0.7, rw: 0.5, rf: 0.2, mf: 0.8, observers: [{ x: 4, y: 0.6, h: 1.2, dir: 90 }, { x: 0.6, y: 3, h: 1.2, dir: 0 }] }), lums, types: [t], quality: 1 });
+  const g = office.ugr!.map((x) => x.ugr!);
+  const okRange = g.every((v) => v > 16 && v < 25);
+  console.log(`${okRange ? 'OK  ' : 'FAIL'} UGR Büro mit Opal-Panels (Leuchtdichte ca. 3200 cd/m²): ${g.map((v) => v.toFixed(1)).join(' / ')} (plausibel 16 bis 25)`);
+  if (!okRange) fails++;
+  const back = calcRoom({ room: room([[0, 0], [8, 0], [8, 6], [0, 6]], { rc: 0.7, rw: 0.5, rf: 0.2, observers: [{ x: 4, y: 5.4, h: 1.2, dir: 90 }] }), lums: [{ x: 4, y: 3, z: 2.95, rot: 0, typeId: 'p' }], types: [t], quality: 1 });
+  const ok2 = back.ugr![0].ugr === null && back.ugr![0].n === 0;
+  console.log(`${ok2 ? 'OK  ' : 'FAIL'} UGR Leuchte hinter dem Beobachter zählt nicht`);
+  if (!ok2) fails++;
 }
 
 function cross(a: number[], b: number[]): [number, number, number] { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }

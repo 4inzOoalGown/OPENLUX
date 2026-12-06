@@ -83,3 +83,17 @@ export function crosses(ax: number, ay: number, bx: number, by: number, cx: numb
   const t = (qx * sy - qy * sx) / den, u = (qx * ry - qy * rx) / den;
   return t > 1e-7 && t < 1 - 1e-7 && u > -1e-9 && u < 1 + 1e-9;
 }
+
+/** Standard UGR observers: at the middle of every wall of at least 1.5 m, 0.6 m into the room, looking inwards, seated eye height. */
+export function standardObservers(poly: V2[], h = 1.2): { x: number; y: number; h: number; dir: number }[] {
+  const p = ccw(poly), out: { x: number; y: number; h: number; dir: number }[] = [];
+  for (let i = 0; i < p.length; i++) {
+    const a = p[i], b = p[(i + 1) % p.length], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (len < 1.5) continue;
+    const tx = (b[0] - a[0]) / len, ty = (b[1] - a[1]) / len, nx = -ty, ny = tx;
+    const x = (a[0] + b[0]) / 2 + nx * 0.6, y = (a[1] + b[1]) / 2 + ny * 0.6;
+    if (!inside(p, x, y)) continue;
+    out.push({ x, y, h, dir: Math.atan2(ny, nx) * 180 / Math.PI });
+  }
+  return out;
+}

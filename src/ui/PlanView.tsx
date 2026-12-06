@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { store, useStore } from '../store';
 import type { Project, Room, Underlay, V2 } from '../types';
 import { bbox, inside, labelPoint, distToSeg } from '../geometry';
-import { createRoom, placeLum, roomAt, updateLums, deleteSelection } from '../actions';
+import { addObserver, createRoom, placeLum, roomAt, updateLums, deleteSelection } from '../actions';
 import { falseColor, fmt } from '../util';
 
 type View = { s: number; ox: number; oy: number };
@@ -185,6 +185,25 @@ export default function PlanView({ onScale }: { onScale: (a: V2, b: V2) => void 
         g.beginPath(); g.moveTo(0, 0); g.lineTo(L / 2, 0); g.lineWidth = 1 / v.s; g.stroke();
       });
     }
+    // UGR observers (computed values if available)
+    for (const r of rooms) {
+      const res = p.results[r.id];
+      const obs = res?.ugr?.length ? res.ugr : (r.observers || []).map((o) => ({ ...o, ugr: undefined as number | null | undefined }));
+      for (const o of obs) {
+        const [sx, sy] = toS(o.x, o.y, v), a = -o.dir * Math.PI / 180;
+        const lim = r.ugrLimit ?? 19, bad = o.ugr != null && o.ugr > lim;
+        g.strokeStyle = bad ? '#c01628' : '#1b5ac2'; g.fillStyle = '#fff'; g.lineWidth = 2;
+        g.beginPath(); g.moveTo(sx, sy); g.lineTo(sx + Math.cos(a) * 22, sy + Math.sin(a) * 22); g.stroke();
+        g.beginPath(); g.moveTo(sx + Math.cos(a) * 22, sy + Math.sin(a) * 22); g.lineTo(sx + Math.cos(a + 2.6) * 7 + Math.cos(a) * 22, sy + Math.sin(a + 2.6) * 7 + Math.sin(a) * 22); g.moveTo(sx + Math.cos(a) * 22, sy + Math.sin(a) * 22); g.lineTo(sx + Math.cos(a - 2.6) * 7 + Math.cos(a) * 22, sy + Math.sin(a - 2.6) * 7 + Math.sin(a) * 22); g.stroke();
+        g.beginPath(); g.arc(sx, sy, 6, 0, Math.PI * 2); g.fill(); g.stroke();
+        g.beginPath(); g.arc(sx, sy, 2.2, 0, Math.PI * 2); g.fillStyle = g.strokeStyle; g.fill();
+        if (o.ugr !== undefined) {
+          const t = o.ugr == null ? 'UGR < 10' : `UGR ${fmt(o.ugr, 1)}`;
+          g.font = '600 12px Segoe UI, sans-serif'; g.textAlign = 'left'; g.lineWidth = 4; g.strokeStyle = 'rgba(255,255,255,.9)'; g.strokeText(t, sx + 9, sy - 9);
+          g.fillStyle = bad ? '#c01628' : '#15171a'; g.fillText(t, sx + 9, sy - 9);
+        }
+      }
+    }
     // room labels
     g.textAlign = 'center';
     for (const r of rooms) {
@@ -271,6 +290,7 @@ export default function PlanView({ onScale }: { onScale: (a: V2, b: V2) => void 
     }
     if (tool === 'rect') { const { w } = pick(sx, sy, raw, false); drag.current = { kind: 'rect', sx, sy, v0: view, w0: w }; return; }
     if (tool === 'lum') { const { w } = pick(sx, sy, raw, false); placeLum(w[0], w[1]); return; }
+    if (tool === 'obs') { addObserver(Math.round(raw[0] * 100) / 100, Math.round(raw[1] * 100) / 100); return; }
     // select tool
     if (ui.sel?.kind === 'room') {
       const rm = rooms.find((x) => x.id === ui.sel!.id);
@@ -373,6 +393,7 @@ function hint(tool: string, n: number) {
     case 'room': return n < 3 ? 'Raum zeichnen: Ecken anklicken (fängt an Planlinien). Shift = rechtwinklig. Rücktaste = letzten Punkt löschen.' : 'Ersten Punkt anklicken, Doppelklick oder Enter schliesst den Raum. Esc bricht ab.';
     case 'rect': return 'Rechteckraum: erste Ecke drücken, zur Gegenecke ziehen, loslassen.';
     case 'lum': return 'Leuchte setzen: in den Raum klicken. Typ links in der Leuchtenliste wählen.';
+    case 'obs': return 'UGR-Beobachter: Standort im Raum anklicken. Blickrichtung zeigt zur Raummitte und lässt sich rechts beim Raum ändern.';
     case 'scale': return n === 0 ? 'Massstab: ersten Punkt einer bekannten Strecke anklicken.' : 'Zweiten Punkt anklicken, dann die echte Länge eingeben.';
     default: return 'Auswahl: Raum oder Leuchte anklicken. Leuchten ziehen, Shift+Klick für Mehrfachauswahl, R dreht, Pfeiltasten schieben, Entf löscht. Ziehen auf leerer Fläche oder rechte Maustaste verschiebt die Ansicht, Mausrad zoomt.';
   }

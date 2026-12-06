@@ -15,12 +15,14 @@ Eigenständige Windows-App für Lichtberechnungen in Innenräumen: Grundriss als
 4. **Raumdaten**: Raumhöhe, Nutzebene, Randzone, Reflexionsgrade, Wartungsfaktor, Anforderung Ēm und U0.
 5. **Leuchten**: „LDT/IES laden“ (mehrere Dateien möglich) oder „Eingeben …“ (Lichtstrom, Leistung, Masse und Lichtverteilung als Typ oder als Tabelle in cd/klm aus dem Datenblatt). Im Raum „Anzahl vorschlagen“ und „Anordnen“, oder einzeln mit „Leuchte setzen“. Leuchten ziehen, R dreht um 90°, Pfeiltasten schieben, Entf löscht.
 6. **Berechnen**: rechnet alle Räume des Geschosses parallel.
-7. **Ergebnisse**: Falschfarben und Rasterwerte im Plan, Kennwerte und Flächentabelle rechts, 3D-Ansicht (mit Falschfarben oder als Leuchtdichte-Bild), **Bericht (PDF)** und **CSV**.
+7. **UGR-Blendung**: Grenzwert UGR_L pro Raum (Büro 19). Ohne eigene Beobachter rechnet die App an jeder Wandmitte (0.6 m im Raum, Augenhöhe 1.2 m, Blick in den Raum). Eigene Standorte setzt das Werkzeug „UGR-Beobachter“, Augenhöhe und Blickrichtung lassen sich beim Raum ändern.
+8. **Ergebnisse**: Falschfarben und Rasterwerte im Plan, Kennwerte und Flächentabelle rechts, 3D-Ansicht (mit Falschfarben oder als Leuchtdichte-Bild), **Bericht (PDF)** und **CSV**.
 
 ## Rechenverfahren
 
 - **Direktlicht**: Punkt für Punkt aus der Lichtstärkeverteilung I(C, γ) mit dem photometrischen Entfernungsgesetz E = I · cos ε / r². Grosse Leuchten werden in Teilquellen zerlegt. Symmetrien der LDT/IES-Dateien werden ausgewertet.
 - **Indirektlicht**: Radiosity über Decke, Wände und Boden (ideal diffus). Formfaktoren numerisch integriert, im Nahbereich feiner unterteilt, Abschattung in nicht konvexen Räumen (z. B. L-Form).
+- **UGR**: nach CIE 117, UGR = 8 · lg(0.25 / Lb · Σ L² · ω / p²), mit Neuwerten. Leuchtdichte L aus der Lichtstärke Richtung Auge und der projizierten Leuchtfläche, Hintergrundleuchtdichte Lb aus dem Indirektlicht am Auge (Radiosity), Positionsindex p nach Guth (Näherungsformel). Gezählt werden Leuchten vor dem Beobachter und über der Augenhöhe.
 - **Raster**: nach EN 12464-1, p = 0.2 · 5^log10(d), ohne Randzone. Ēm, Emin, U0 und Emin/Emax enthalten den Wartungsfaktor.
 
 Geprüft mit `npm test`:
@@ -32,10 +34,13 @@ Geprüft mit `npm test`:
 | Energieerhaltung L-Raum, ρ = 0.5 | 99.74 % |
 | Abschattung hinter der Innenecke eines L-Raums | 0 lx Direktlicht |
 | LDT einlesen, Lichtstrom integriert | Abweichung 0.06 % |
+| Guth-Positionsindex gegen CIE-117-Tabelle (H/R 0.5) | 2.860 (Tabelle 2.86) |
+| UGR einer Leuchte gegen Handrechnung | Abweichung 0.00 % |
+| UGR Büro mit Opal-Panels (ca. 3200 cd/m²) | 20.0 bis 20.5 |
 
 ## Grenzen
 
-Leere Räume mit senkrechten Wänden und ebener Decke. Noch nicht enthalten: Möbel und Hindernisse, Fenster und Tageslicht, schräge Decken, UGR-Blendungsbewertung, Notbeleuchtung. Die drei generischen Leuchten sind Beispiele, keine echten Produkte.
+Leere Räume mit senkrechten Wänden und ebener Decke. Noch nicht enthalten: Möbel und Hindernisse, Fenster und Tageslicht, schräge Decken, Notbeleuchtung, UGR-Tabellen nach CIE 117 (Tabellenverfahren). Kleine Leuchten unter 0.005 m² werden ohne die Korrektur nach CIE 232 gerechnet. Die drei generischen Leuchten sind Beispiele, keine echten Produkte.
 
 ## Entwicklung
 

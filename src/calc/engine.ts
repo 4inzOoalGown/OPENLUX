@@ -7,9 +7,14 @@
  */
 import { compile, type Compiled } from '../photometry';
 import { bbox, ccw, crosses, distToPoly, inside, isConvex } from '../geometry';
-import type { LumType, PatchOut, Room, RoomResult, SurfaceResult, V2 } from '../types';
+import type { LumType, PatchOut, Room, RoomResult, SurfaceResult, UgrResult, V2 } from '../types';
 
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
+
+/** Guth position index, approximation of the CIE 117 table; alpha, beta in degrees. */
+export function guthIndex(alpha: number, beta: number): number {
+  return Math.exp((35.2 - 0.31889 * alpha - 1.22 * Math.exp(-2 * alpha / 9)) * 1e-3 * beta + (21 + 0.26667 * alpha - 0.002963 * alpha * alpha) * 1e-5 * beta * beta);
+}
 
 export interface CalcLum { x: number; y: number; z: number; rot: number; typeId: string }
 export interface CalcInput { room: Room; lums: CalcLum[]; types: LumType[]; quality: number }
@@ -36,6 +41,8 @@ export function calcRoom(inp: CalcInput, progress?: (f: number, msg: string) => 
   const typeById = new Map(inp.types.map((t) => [t.id, t]));
   type Src = { x: number; y: number; z: number; lxx: number; lxy: number; lyx: number; lyy: number; I: Compiled['I']; w: number };
   const S: Src[] = [];
+  type Lw = { x: number; y: number; z: number; lxx: number; lxy: number; lyx: number; lyy: number; I: Compiled['I']; A: number };
+  const LW: Lw[] = [];
   let totalFlux = 0, power = 0, nLum = 0;
   for (const l of inp.lums) {
     const T = typeById.get(l.typeId);
@@ -45,6 +52,7 @@ export function calcRoom(inp: CalcInput, progress?: (f: number, msg: string) => 
     nLum++; totalFlux += c.flux; power += T.watt || 0;
     const z = Math.min(H - 0.005, Math.max(hn + 0.02, l.z));
     const lxx = Math.cos(l.rot * D2R), lxy = Math.sin(l.rot * D2R), lyx = -lxy, lyy = lxx;
+    LW.push({ x: l.x, y: l.y, z, lxx, lxy, lyx, lyy, I: c.I, A: Math.max(0.0025, (T.L || 0) * (T.W || 0)) });
     const nl = Math.max(1, Math.min(8, Math.round((T.L || 0) / 0.3))), nw = Math.max(1, Math.min(4, Math.round((T.W || 0) / 0.3)));
     for (let u = 0; u < nl; u++) for (let v = 0; v < nw; v++) {
       const ou = ((u + 0.5) / nl - 0.5) * (T.L || 0), ov = ((v + 0.5) / nw - 0.5) * (T.W || 0);
@@ -202,6 +210,57 @@ export function calcRoom(inp: CalcInput, progress?: (f: number, msg: string) => 
   };
   const pointE = (x: number, y: number): [number, number] => [Ed(x, y, hn, 0, 0, 1) * mf, Ein(x, y) * mf];
 
+  /** indirect illuminance at a point with any normal (no maintenance factor) */
+  const EinAt = (px: number, py: number, pz: number, qx: number, qy: number, qz: number) => {
+    let s = 0, w = 0;
+    for (let j = 0; j < N; j++) {
+      const pj = P[j];
+      const dx0 = pj.cx - px, dy0 = pj.cy - py, dz0 = pj.cz - pz;
+      const d = Math.sqrt(dx0 * dx0 + dy0 * dy0 + dz0 * dz0), k = d < 1.2 * pj.sz ? 4 : d < 2.5 * pj.sz ? 2 : 1;
+      let f = 0;
+      for (let u = 0; u < k; u++) for (let v = 0; v < k; v++) {
+        const a2 = (u + 0.5) / k - 0.5, b2 = (v + 0.5) / k - 0.5;
+        const dx = dx0 + pj.du[0] * a2 + pj.dv[0] * b2 + pj.nx * nudge, dy = dy0 + pj.du[1] * a2 + pj.dv[1] * b2 + pj.ny * nudge, dz = dz0 + pj.du[2] * a2 + pj.dv[2] * b2;
+        const r2 = dx * dx + dy * dy + dz * dz, c1 = qx * dx + qy * dy + qz * dz, c2 = -(pj.nx * dx + pj.ny * dy + pj.nz * dz);
+        if (c1 <= 0 || c2 <= 0) continue;
+        if (vis && !vis(px, py, px + dx, py + dy)) continue;
+        f += c1 * c2 / (r2 * r2);
+      }
+      f *= pj.A / (k * k) / Math.PI;
+      s += f * M[j]; w += f;
+    }
+    return w > 0 ? s / w : 0;
+  };
+
+  // ---- UGR at observer positions (CIE 117): UGR = 8 lg(0.25 / Lb * sum(L^2 w / p^2)),
+  // Lb = indirect vertical illuminance at the eye / pi, initial values, Guth position index (Kim et al. approximation)
+  const ugr: UgrResult[] = (R.observers || []).map((o) => {
+    const h = Math.min(H - 0.05, Math.max(0.1, o.h));
+    const vx = Math.cos(o.dir * D2R), vy = Math.sin(o.dir * D2R);
+    const Lb = EinAt(o.x, o.y, h, vx, vy, 0) / Math.PI;
+    let sum = 0, n = 0;
+    for (const l of LW) {
+      const dx = o.x - l.x, dy = o.y - l.y, dz = h - l.z, r2 = dx * dx + dy * dy + dz * dz, r = Math.sqrt(r2);
+      const sx = -dx, sy = -dy, sz = -dz;
+      const fwd = sx * vx + sy * vy, lat = -sx * vy + sy * vx;
+      if (fwd <= 1e-6 || sz <= 1e-6) continue;
+      if (vis && !vis(o.x, o.y, l.x, l.y)) continue;
+      const cg = Math.min(1, Math.max(-1, -dz / r));
+      if (cg <= 1e-4) continue;
+      let C = Math.atan2(dx * l.lyx + dy * l.lyy, dx * l.lxx + dy * l.lxy) * R2D;
+      if (C < 0) C += 360;
+      const I = l.I(C, Math.acos(cg) * R2D);
+      if (I <= 0) continue;
+      const Ap = l.A * cg;
+      const beta = Math.acos(Math.min(1, fwd / r)) * R2D, alpha = Math.atan2(Math.abs(lat), sz) * R2D;
+      const p = guthIndex(alpha, beta);
+      sum += (I * I / (Ap * r2)) / (p * p);
+      n++;
+    }
+    const val = Lb > 0 && sum > 0 ? 8 * Math.log10(0.25 / Lb * sum) : null;
+    return { ...o, h, ugr: val, Lb, n };
+  });
+
   // EN 12464-1 grid inside the polygon, minus border zone
   const b = Math.max(0, R.border);
   const gx0 = bb.x0 + b, gx1 = bb.x1 - b, gy0 = bb.y0 + b, gy1 = bb.y1 - b;
@@ -250,7 +309,7 @@ export function calcRoom(inp: CalcInput, progress?: (f: number, msg: string) => 
     disp: { x0: bb.x0, y0: bb.y0, dx: dd, cols, rows, vals: disp },
     surfaces, power, area: Afl,
     dirShare: sd + si > 0 ? sd / (sd + si) : 0, balance: totalFlux > 0 ? hit / totalFlux : 0,
-    patches: N, seconds: (performance.now() - t0) / 1000, quality: inp.quality, patchOut,
+    patches: N, seconds: (performance.now() - t0) / 1000, quality: inp.quality, patchOut, ugr,
   };
 }
 

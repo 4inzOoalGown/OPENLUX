@@ -68,7 +68,22 @@ export interface Room {
   mf: number;
   targetEm: number;
   targetU0: number;
+  /** UGR limit UGR_L (EN 12464-1), e.g. 19 for offices */
+  ugrLimit?: number;
+  /** observer positions for the UGR calculation */
+  observers?: Observer[];
 }
+
+export interface Observer {
+  x: number;
+  y: number;
+  /** eye height above floor, m (seated 1.2, standing 1.7) */
+  h: number;
+  /** viewing direction, degrees from the x axis */
+  dir: number;
+}
+
+export interface UgrResult extends Observer { ugr: number | null; Lb: number; n: number }
 
 export interface Lum {
   id: string;
@@ -99,6 +114,7 @@ export interface RoomResult {
   dirShare: number; balance: number; patches: number; seconds: number;
   quality: number;
   patchOut?: PatchOut[];
+  ugr?: UgrResult[];
 }
 
 export interface Project {

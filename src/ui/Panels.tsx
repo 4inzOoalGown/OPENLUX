@@ -3,7 +3,7 @@ import { store, useStore, upd, dropResults } from '../store';
 import type { Floor, LumType, Room } from '../types';
 import { fmt, num, uid } from '../util';
 import { area, inside } from '../geometry';
-import { arrangeLums, calculate, deleteSelection, importLumFiles, suggestCount, updateLums, updateRoom } from '../actions';
+import { arrangeLums, calculate, deleteSelection, importLumFiles, setStandardObservers, suggestCount, updateLums, updateRoom } from '../actions';
 import { compile } from '../photometry';
 import Polar from './Polar';
 
@@ -20,7 +20,7 @@ export function NumField({ label, value, onChange, unit, step = 'any', min, max,
     if (Math.abs(v - value) > 1e-12) onChange(v); else setS(show(value));
   };
   return (
-    <label className="fld"><span>{label}</span>
+    <label className="fld">{label && <span>{label}</span>}
       <span className="uw"><input value={s} inputMode="decimal" step={step} onChange={(e) => setS(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') { commit(); (e.target as HTMLInputElement).blur(); } }} />{unit && <i>{unit}</i>}</span>
     </label>
   );
@@ -172,6 +172,8 @@ function RoomProps({ r, quality }: { r: Room; quality: number }) {
   useEffect(() => setAr((a) => ({ ...a, z: r.height - 0.05 })), [r.id, r.height]);
   const A = Math.abs(area(r.poly));
   const okE = res && res.Em >= r.targetEm, okU = res && res.U0 >= r.targetU0;
+  const lim = r.ugrLimit ?? 19, ugrMax = res?.ugr?.length ? Math.max(...res.ugr.map((u) => u.ugr ?? 0)) : null;
+  const okG = ugrMax == null || ugrMax <= lim;
   return (
     <div className="props">
       <h2>Raum</h2>
@@ -191,6 +193,25 @@ function RoomProps({ r, quality }: { r: Room; quality: number }) {
         <NumField label="Wartungsfaktor" value={r.mf} min={0.1} max={1} onChange={(v) => updateRoom(r.id, { mf: v })} />
         <NumField label="Ēm gefordert" unit="lx" value={r.targetEm} min={1} onChange={(v) => store.edit((q) => ({ ...q, rooms: upd(q.rooms, r.id, { targetEm: v }) }))} />
         <NumField label="U0 gefordert" value={r.targetU0} min={0} max={1} onChange={(v) => store.edit((q) => ({ ...q, rooms: upd(q.rooms, r.id, { targetU0: v }) }))} />
+      </div>
+
+      <h3>UGR-Blendung</h3>
+      <div className="g3">
+        <NumField label="UGR-Grenzwert" value={r.ugrLimit ?? 19} min={10} max={30} onChange={(v) => store.edit((q) => ({ ...q, rooms: upd(q.rooms, r.id, { ugrLimit: v }) }))} />
+        <span className="muted" style={{ gridColumn: 'span 2', alignSelf: 'end' }}>Büro 19, Klassenzimmer 19, Technisches Zeichnen 16, Verkehrsflächen 28</span>
+      </div>
+      {(r.observers || []).length > 0 ? (
+        <table className="tbl obs"><thead><tr><th>#</th><th>Augenhöhe</th><th>Blick</th><th /></tr></thead>
+          <tbody>{(r.observers || []).map((o, i) => (
+            <tr key={i}><td>{i + 1}</td>
+              <td><NumField label="" unit="m" value={o.h} min={0.3} onChange={(v) => updateRoom(r.id, { observers: r.observers!.map((x, j) => (j === i ? { ...x, h: v } : x)) })} /></td>
+              <td><NumField label="" unit="°" value={o.dir} onChange={(v) => updateRoom(r.id, { observers: r.observers!.map((x, j) => (j === i ? { ...x, dir: ((v % 360) + 360) % 360 } : x)) })} /></td>
+              <td><button className="mini" title="Beobachter entfernen" onClick={() => updateRoom(r.id, { observers: r.observers!.filter((_, j) => j !== i) })}>×</button></td></tr>
+          ))}</tbody></table>
+      ) : <p className="muted">Keine eigenen Beobachter: gerechnet wird an jeder Wandmitte, 0.6 m im Raum, Augenhöhe 1.2 m, Blick in den Raum. Eigene setzt du mit dem Werkzeug „UGR-Beobachter“.</p>}
+      <div className="row2">
+        <button className="btn sm" onClick={() => setStandardObservers(r.id)}>Standard-Beobachter setzen</button>
+        {(r.observers || []).length > 0 && <button className="btn sm" onClick={() => updateRoom(r.id, { observers: [] })}>Alle entfernen</button>}
       </div>
 
       <h3>Leuchten anordnen</h3>
@@ -225,8 +246,14 @@ function RoomProps({ r, quality }: { r: Room; quality: number }) {
             <div><span>Leistung</span><b>{fmt(res.power)} W</b></div>
             <div><span>W/m²</span><b>{fmt(res.power / res.area, 2)}</b></div>
             <div><span>W/m²/100 lx</span><b>{fmt(res.power / res.area / (res.Em / 100), 2)}</b></div>
+            <div><span>UGR max</span><b className={okG ? 'ok' : 'bad'}>{ugrMax == null ? '–' : ugrMax < 10 ? '< 10' : fmt(ugrMax, 1)}</b></div>
+            <div><span>UGR-Grenzwert</span><b>{fmt(lim)}</b></div>
           </div>
-          <p className={'verdict ' + (okE && okU ? 'ok' : 'bad')}>{okE && okU ? `Erfüllt: Ēm ≥ ${fmt(r.targetEm)} lx, U0 ≥ ${fmt(r.targetU0, 2)}` : !okE ? `Ēm unter ${fmt(r.targetEm)} lx` : `U0 unter ${fmt(r.targetU0, 2)}`}</p>
+          <p className={'verdict ' + (okE && okU && okG ? 'ok' : 'bad')}>{okE && okU && okG ? `Erfüllt: Ēm ≥ ${fmt(r.targetEm)} lx, U0 ≥ ${fmt(r.targetU0, 2)}, UGR ≤ ${fmt(lim)}` : [!okE && `Ēm unter ${fmt(r.targetEm)} lx`, !okU && `U0 unter ${fmt(r.targetU0, 2)}`, !okG && `UGR über ${fmt(lim)}`].filter(Boolean).join(', ')}</p>
+          {res.ugr && res.ugr.length > 0 && (
+            <table className="tbl"><thead><tr><th>Beobachter</th><th>Augenhöhe</th><th>Blick</th><th>Lb cd/m²</th><th>UGR</th></tr></thead>
+              <tbody>{res.ugr.map((u, i) => <tr key={i}><td>{i + 1} ({fmt(u.x, 1)} / {fmt(u.y, 1)})</td><td>{fmt(u.h, 2)} m</td><td>{fmt(u.dir)}°</td><td>{fmt(u.Lb, 1)}</td><td className={u.ugr != null && u.ugr > lim ? 'bad' : 'ok'}>{u.ugr == null ? '< 10' : fmt(u.ugr, 1)}</td></tr>)}</tbody></table>
+          )}
           <table className="tbl"><thead><tr><th>Fläche</th><th>ρ</th><th>Ē</th><th>Emin</th><th>Emax</th><th>L̄</th></tr></thead>
             <tbody>{res.surfaces.map((s) => <tr key={s.name}><td>{s.name}</td><td>{fmt(s.rho * 100)} %</td><td>{fmt(s.E)}</td><td>{fmt(s.Emin)}</td><td>{fmt(s.Emax)}</td><td>{fmt(s.L, 1)}</td></tr>)}</tbody></table>
           <p className="muted">Raster {res.grid.xs.length} × {res.grid.ys.length} (p = {fmt(res.p, 2)} m), Direktanteil {fmt(res.dirShare * 100)} %, Lichtstrombilanz {fmt(res.balance * 100, 1)} %, {res.patches} Flächenelemente, {fmt(res.seconds, 1)} s.</p>

@@ -15,6 +15,7 @@ const TOOLS: { id: Tool; label: string; key: string }[] = [
   { id: 'room', label: 'Raum zeichnen', key: 'P' },
   { id: 'rect', label: 'Rechteck', key: 'G' },
   { id: 'lum', label: 'Leuchte setzen', key: 'L' },
+  { id: 'obs', label: 'UGR-Beobachter', key: 'U' },
   { id: 'scale', label: 'Massstab', key: '' },
 ];
 
@@ -58,10 +59,11 @@ export default function App() {
     finally { store.ui({ busy: null }); }
   };
   const csv = async () => {
-    const rows = [['Geschoss', 'Raum', 'Fläche m2', 'Leuchten', 'Em lx', 'Emin lx', 'Emax lx', 'U0', 'Leistung W', 'W/m2', 'Em gefordert', 'U0 gefordert'].join(';')];
+    const rows = [['Geschoss', 'Raum', 'Fläche m2', 'Leuchten', 'Em lx', 'Emin lx', 'Emax lx', 'U0', 'UGR max', 'Leistung W', 'W/m2', 'Em gefordert', 'U0 gefordert', 'UGR_L'].join(';')];
     for (const f of p.floors) for (const r of p.rooms.filter((x) => x.floorId === f.id)) {
       const s = p.results[r.id];
-      rows.push([f.name, r.name, s ? s.area.toFixed(2) : '', s ? s.n : '', s ? s.Em.toFixed(0) : '', s ? s.Emin.toFixed(0) : '', s ? s.Emax.toFixed(0) : '', s ? s.U0.toFixed(2) : '', s ? s.power.toFixed(0) : '', s ? (s.power / s.area).toFixed(2) : '', r.targetEm, r.targetU0].join(';'));
+      const um = s?.ugr?.length ? Math.max(...s.ugr.map((u) => u.ugr ?? 0)) : null;
+      rows.push([f.name, r.name, s ? s.area.toFixed(2) : '', s ? s.n : '', s ? s.Em.toFixed(0) : '', s ? s.Emin.toFixed(0) : '', s ? s.Emax.toFixed(0) : '', s ? s.U0.toFixed(2) : '', um == null ? '' : um < 10 ? '<10' : um.toFixed(1), s ? s.power.toFixed(0) : '', s ? (s.power / s.area).toFixed(2) : '', r.targetEm, r.targetU0, r.ugrLimit ?? 19].join(';'));
     }
     const res = await window.lp.saveFile({ title: 'Resultate exportieren', defaultName: `${p.name}-Resultate.csv`, filters: [{ name: 'CSV', extensions: ['csv'] }], data: '﻿' + rows.join('\r\n') });
     if (res) store.ui({ status: `Exportiert: ${res}` });
