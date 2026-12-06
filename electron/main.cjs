@@ -110,6 +110,54 @@ ipcMain.handle('print-pdf', async (_e, opts) => {
   return r.filePath;
 });
 
+// ---------- luminaire library (stays on this PC, in the app data folder)
+const zlib = require('zlib');
+const LIB = () => path.join(app.getPath('userData'), 'leuchtenbibliothek.json');
+ipcMain.handle('lib-load', () => { try { return fs.readFileSync(LIB(), 'utf8'); } catch { return '[]'; } });
+ipcMain.handle('lib-save', (_e, json) => { fs.mkdirSync(path.dirname(LIB()), { recursive: true }); fs.writeFileSync(LIB(), json); return LIB(); });
+
+const LUM_RE = /\.(ldt|ies)$/i;
+/** reads .ldt/.ies entries from a ZIP archive (stored or deflated) */
+function zipEntries(buf, zipName) {
+  const out = [];
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) return out;
+  const n = buf.readUInt16LE(eocd + 10);
+  let p = buf.readUInt32LE(eocd + 16);
+  for (let k = 0; k < n && p + 46 <= buf.length; k++) {
+    if (buf.readUInt32LE(p) !== 0x02014b50) break;
+    const method = buf.readUInt16LE(p + 10), csize = buf.readUInt32LE(p + 20), nlen = buf.readUInt16LE(p + 28), xlen = buf.readUInt16LE(p + 30), clen = buf.readUInt16LE(p + 32), off = buf.readUInt32LE(p + 42);
+    const name = buf.slice(p + 46, p + 46 + nlen).toString('utf8');
+    p += 46 + nlen + xlen + clen;
+    if (name.endsWith('/')) continue;
+    const lnlen = buf.readUInt16LE(off + 26), lxlen = buf.readUInt16LE(off + 28), start = off + 30 + lnlen + lxlen;
+    const raw = buf.slice(start, start + csize);
+    try {
+      if (LUM_RE.test(name)) out.push({ name: path.basename(name), from: zipName, data: method === 8 ? zlib.inflateRawSync(raw) : raw });
+      else if (/\.zip$/i.test(name) && out.length < 5000) out.push(...zipEntries(method === 8 ? zlib.inflateRawSync(raw) : raw, name));
+    } catch { /* skip broken entry */ }
+  }
+  return out;
+}
+function collect(file, out) {
+  if (out.length > 5000) return;
+  let st; try { st = fs.statSync(file); } catch { return; }
+  if (st.isDirectory()) { for (const f of fs.readdirSync(file)) collect(path.join(file, f), out); return; }
+  if (LUM_RE.test(file)) out.push({ name: path.basename(file), from: path.dirname(file), data: fs.readFileSync(file) });
+  else if (/\.zip$/i.test(file) && st.size < 300e6) out.push(...zipEntries(fs.readFileSync(file), path.basename(file)));
+}
+ipcMain.handle('open-lum', async (_e, opts) => {
+  const r = await dialog.showOpenDialog(win, opts?.folder
+    ? { title: 'Ordner mit Leuchtendaten wählen', properties: ['openDirectory'] }
+    : { title: 'Leuchtendaten laden', filters: [{ name: 'Leuchtendaten (LDT, IES, ZIP)', extensions: ['ldt', 'ies', 'zip'] }], properties: ['openFile', 'multiSelections'] });
+  if (r.canceled || !r.filePaths.length) return null;
+  const out = [];
+  for (const f of r.filePaths) collect(f, out);
+  return out;
+});
+ipcMain.handle('read-lum-paths', (_e, paths) => { const out = []; for (const f of paths || []) collect(f, out); return out; });
+
 ipcMain.handle('set-title', (_e, t) => { if (win) win.setTitle(t); });
 ipcMain.handle('initial-file', () => projectArg(process.argv));
 

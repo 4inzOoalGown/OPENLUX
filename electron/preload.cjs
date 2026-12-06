@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('lp', {
   openFile: (opts) => ipcRenderer.invoke('open-file', opts),
@@ -8,5 +8,10 @@ contextBridge.exposeInMainWorld('lp', {
   setTitle: (t) => ipcRenderer.invoke('set-title', t),
   confirm: (opts) => ipcRenderer.invoke('confirm', opts),
   initialFile: () => ipcRenderer.invoke('initial-file'),
+  libLoad: () => ipcRenderer.invoke('lib-load'),
+  libSave: (json) => ipcRenderer.invoke('lib-save', json),
+  openLum: (opts) => ipcRenderer.invoke('open-lum', opts),
+  readLumPaths: (paths) => ipcRenderer.invoke('read-lum-paths', paths),
+  pathOf: (file) => { try { return webUtils.getPathForFile(file); } catch { return ''; } },
   onOpenPath: (cb) => ipcRenderer.on('open-path', (_e, p) => cb(p)),
 });

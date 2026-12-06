@@ -1,0 +1,41 @@
+// Walk-through in the installed exe: walls, room from walls, furniture, luminaires, calculation, screenshots of the window.
+import { spawn } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+const [exe, outDir] = process.argv.slice(2);
+const app = spawn(exe, ['--remote-debugging-port=9336'], { stdio: 'ignore' });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let target;
+for (let i = 0; i < 40 && !target; i++) { await sleep(500); try { target = (await (await fetch('http://127.0.0.1:9336/json')).json()).find((t) => t.type === 'page'); } catch {} }
+const ws = new WebSocket(target.webSocketDebuggerUrl);
+await new Promise((r) => ws.addEventListener('open', r));
+let id = 0; const pend = new Map();
+ws.addEventListener('message', (m) => { const d = JSON.parse(m.data); if (pend.has(d.id)) { pend.get(d.id)(d); pend.delete(d.id); } });
+const call = (method, params = {}) => new Promise((r) => { const i = ++id; pend.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+const ev = async (expr) => (await call('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true })).result?.result?.value;
+const shot = async (name) => { const r = await call('Page.captureScreenshot', { format: 'png' }); writeFileSync(`${outDir}/${name}.png`, Buffer.from(r.result.data, 'base64')); };
+await call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 860, deviceScaleFactor: 1, mobile: false });
+await sleep(1500);
+const res = await ev(`(async () => {
+  const { store, actions } = window.__lp;
+  store.ui({ wallT: 0.2, wallH: 3.0, wallAlign: 'center' });
+  const pts = [[0,0],[9,0],[9,6],[5,6],[5,9],[0,9]];
+  pts.forEach((p, i) => actions.addWall(p, pts[(i + 1) % pts.length]));
+  actions.addWall([2.2, 3.2], [2.2, 5.6]);
+  actions.fillRoom(2, 2);
+  const p = store.get().project, r = p.rooms[p.rooms.length - 1];
+  store.ui({ furnKind: 'desk160' }); for (const [x, y] of [[1.6, 1.4], [4.6, 1.4], [7.4, 1.4], [1.6, 7.4], [3.6, 7.4]]) actions.addFurniture(x, y);
+  store.ui({ furnKind: 'cab' }); actions.addFurniture(8.4, 4.8);
+  const s = actions.suggestCount(store.get().project, r, p.types[0]);
+  actions.arrangeLums(r.id, p.types[0].id, s.nx, s.ny, r.height - 0.05, 0, true);
+  await actions.calculate([r.id], 1);
+  store.ui({ sel: { kind: 'room', id: r.id }, tool: 'select' });
+  window.dispatchEvent(new Event('lp-fit'));
+  const q = store.get().project, res = q.results[r.id];
+  return { walls: q.walls.length, roomCorners: r.poly.length, roomArea: Math.abs(r.poly.reduce((a, pt, i) => { const n = r.poly[(i + 1) % r.poly.length]; return a + pt[0] * n[1] - n[0] * pt[1]; }, 0) / 2).toFixed(2), roomHeight: r.height, lums: res.n, Em: Math.round(res.Em), U0: res.U0.toFixed(2), desks: res.tasks.map((t) => Math.round(t.Em)), ugrMax: Math.max(...res.ugr.map((u) => u.ugr || 0)).toFixed(1), seconds: res.seconds.toFixed(1) };
+})()`);
+console.log(JSON.stringify(res));
+await sleep(800); await shot('1-grundriss-2d');
+await ev(`window.__lp.store.ui({ view: '3d' })`); await sleep(1500); await shot('2-3d-falschfarben');
+await ev(`window.__lp.store.ui({ showColors: false })`); await sleep(1500); await shot('3-3d-leuchtdichte');
+await ev(`window.__lp.store.ui({ view: '2d', showColors: true }); window.dispatchEvent(new Event('lp-library'))`); await sleep(800); await shot('4-bibliothek');
+ws.close(); spawn('taskkill', ['/PID', String(app.pid), '/T', '/F']);

@@ -1,5 +1,6 @@
-﻿import { calcRoom, guthIndex } from '../src/calc/engine';
+import { calcRoom, guthIndex } from '../src/calc/engine';
 import { manualPhot, parseLDT, compile } from '../src/photometry';
+import { regionFromWalls, area as polyArea2 } from '../src/geometry';
 import type { LumType, Room } from '../src/types';
 
 let fails = 0;
@@ -133,6 +134,25 @@ check('Guth-Index im Blickzentrum', guthIndex(0, 0), 1, 0.001);
   res.patchOut!.forEach((q) => { const a = Math.hypot(...cross(q.du, q.dv)); absorbed += (1 - rho) * q.L * Math.PI / rho * a; });
   check('Energieerhaltung mit Möbeln (absorbiert = abgegeben)', absorbed, lums.length * 3600, 2);
   console.log(`     Tisch: Ēm ${res.tasks![0].Em.toFixed(0)} lx, U0 ${res.tasks![0].U0.toFixed(2)}, ${res.patches} Patches, ${res.seconds.toFixed(2)} s`);
+}
+
+// 9) rooms from walls: inner faces of the walls, closed check
+{
+  const chain = (pts: [number, number][], t: number) => pts.map((p, i) => { const q = pts[(i + 1) % pts.length]; return { x1: p[0], y1: p[1], x2: q[0], y2: q[1], t }; });
+  const rect = regionFromWalls(chain([[0, 0], [6, 0], [6, 4], [0, 4]], 0.2), 3, 2)!;
+  check('Raum aus Wänden, Rechteck 6 × 4 m, Wand 20 cm: Fläche', Math.abs(polyArea2(rect)), 5.8 * 3.8, 1.5);
+  const okRect = rect.length === 4;
+  console.log(`${okRect ? 'OK  ' : 'FAIL'} Raum aus Wänden, Rechteck: ${rect.length} Ecken ${rect.map((p) => p.map((v) => v.toFixed(2)).join('/')).join(' ')}`);
+  if (!okRect) fails++;
+  const L = regionFromWalls(chain([[0, 0], [10, 0], [10, 3], [3, 3], [3, 10], [0, 10]], 0.2), 1.5, 1.5)!;
+  const want = 9.8 * 2.8 + 2.8 * 7.0;
+  check('Raum aus Wänden, L-Form: Fläche', Math.abs(polyArea2(L)), want, 1.5);
+  const okL = L.length === 6;
+  console.log(`${okL ? 'OK  ' : 'FAIL'} Raum aus Wänden, L-Form: ${L.length} Ecken ${L.map((p) => p.map((v) => v.toFixed(3)).join('/')).join(' ')}`);
+  if (!okL) fails++;
+  const open = regionFromWalls([{ x1: 0, y1: 0, x2: 6, y2: 0, t: 0.2 }, { x1: 6, y1: 0, x2: 6, y2: 4, t: 0.2 }, { x1: 6, y1: 4, x2: 0, y2: 4, t: 0.2 }, { x1: 0, y1: 4, x2: 0, y2: 1, t: 0.2 }], 3, 2);
+  console.log(`${open === null ? 'OK  ' : 'FAIL'} Offene Wand (Lücke 1 m) ergibt keinen Raum`);
+  if (open !== null) fails++;
 }
 
 function cross(a: number[], b: number[]): [number, number, number] { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }

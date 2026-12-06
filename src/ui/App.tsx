@@ -5,19 +5,23 @@ import type { CadData } from '../cad/import';
 import PlanView from './PlanView';
 import View3D from './View3D';
 import { Props, Sidebar } from './Panels';
-import { ImportDialog, LumEditor, ScaleDialog } from './Modals';
-import { calculate, newFile, openProject, pickPlan, saveProject } from '../actions';
+import { ImportDialog, LibraryDialog, LumEditor, ScaleDialog } from './Modals';
+import { loadLibrary } from '../library';
+import { calculate, handleDrop, newFile, openProject, pickPlan, saveProject } from '../actions';
 import { buildReport } from '../report';
 import { fmt } from '../util';
 
 const TOOLS: { id: Tool; label: string; key: string }[] = [
   { id: 'select', label: 'Auswahl', key: 'V' },
+  { id: 'wall', label: 'Wand', key: 'W' },
+  { id: 'fill', label: 'Raum füllen', key: 'F' },
   { id: 'room', label: 'Raum zeichnen', key: 'P' },
   { id: 'rect', label: 'Rechteck', key: 'G' },
   { id: 'lum', label: 'Leuchte setzen', key: 'L' },
   { id: 'furn', label: 'Möbel', key: 'M' },
   { id: 'obs', label: 'UGR-Beobachter', key: 'U' },
   { id: 'scale', label: 'Massstab', key: '' },
+  { id: 'origin', label: 'Nullpunkt', key: '' },
 ];
 
 export default function App() {
@@ -26,6 +30,23 @@ export default function App() {
   const [edit, setEdit] = useState<{ t: LumType | null } | null>(null);
   const [scale, setScale] = useState<{ a: V2; b: V2 } | null>(null);
   const [quality, setQuality] = useState(1);
+  const [libOpen, setLibOpen] = useState(false);
+  const [dragging, setDragging] = useState(false);
+
+  useEffect(() => { void loadLibrary(); const f = () => setLibOpen(true); window.addEventListener('lp-library', f); return () => window.removeEventListener('lp-library', f); }, []);
+  useEffect(() => {
+    let depth = 0;
+    const over = (e: DragEvent) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); };
+    const enter = (e: DragEvent) => { if (e.dataTransfer?.types.includes('Files')) { depth++; setDragging(true); } };
+    const leave = () => { depth = Math.max(0, depth - 1); if (!depth) setDragging(false); };
+    const drop = (e: DragEvent) => {
+      e.preventDefault(); depth = 0; setDragging(false);
+      const files = [...(e.dataTransfer?.files || [])];
+      if (files.length) void handleDrop(files, (name, data) => setImp({ name, data }));
+    };
+    window.addEventListener('dragover', over); window.addEventListener('dragenter', enter); window.addEventListener('dragleave', leave); window.addEventListener('drop', drop);
+    return () => { window.removeEventListener('dragover', over); window.removeEventListener('dragenter', enter); window.removeEventListener('dragleave', leave); window.removeEventListener('drop', drop); };
+  }, []);
 
   useEffect(() => { window.lp?.setTitle(`${p.name}${ui.dirty ? ' *' : ''} – Lichtplaner`); }, [p.name, ui.dirty]);
 
@@ -122,6 +143,8 @@ export default function App() {
       {imp && <ImportDialog file={imp} onClose={() => setImp(null)} />}
       {edit && <LumEditor type={edit.t} onClose={() => setEdit(null)} />}
       {scale && <ScaleDialog a={scale.a} b={scale.b} onClose={() => setScale(null)} />}
+      {libOpen && <LibraryDialog onClose={() => setLibOpen(false)} />}
+      {dragging && <div className="dropzone">Loslassen: Leuchtendaten (LDT, IES, ZIP), Grundriss (DWG, DXF) oder Projekt (LPJ)</div>}
     </div>
   );
 }

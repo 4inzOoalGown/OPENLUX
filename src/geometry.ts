@@ -97,3 +97,171 @@ export function standardObservers(poly: V2[], h = 1.2): { x: number; y: number; 
   }
   return out;
 }
+
+export interface WallRect { x1: number; y1: number; x2: number; y2: number; t: number }
+
+/**
+ * Finds the room enclosed by walls around a clicked point: the walls are rasterised, the free area is flood-filled
+ * from the click, and the outer boundary is traced and simplified. Returns null if the area is not closed.
+ */
+export function regionFromWalls(walls: WallRect[], px: number, py: number, cell = 0.025): V2[] | null {
+  if (!walls.length) return null;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const w of walls) { x0 = Math.min(x0, w.x1, w.x2); y0 = Math.min(y0, w.y1, w.y2); x1 = Math.max(x1, w.x1, w.x2); y1 = Math.max(y1, w.y1, w.y2); }
+  if (px < x0 || px > x1 || py < y0 || py > y1) return null;
+  x0 -= 1; y0 -= 1; x1 += 1; y1 += 1;
+  while (((x1 - x0) / cell) * ((y1 - y0) / cell) > 4e6) cell *= 1.5;
+  const nx = Math.ceil((x1 - x0) / cell), ny = Math.ceil((y1 - y0) / cell);
+  const blocked = new Uint8Array(nx * ny);
+  for (const w of walls) {
+    const len = Math.hypot(w.x2 - w.x1, w.y2 - w.y1); if (len < 1e-6) continue;
+    const ux = (w.x2 - w.x1) / len, uy = (w.y2 - w.y1) / len, ht = w.t / 2 + cell * 0.75, ext = cell * 0.75;
+    const bx0 = Math.min(w.x1, w.x2) - ht - ext, bx1 = Math.max(w.x1, w.x2) + ht + ext, by0 = Math.min(w.y1, w.y2) - ht - ext, by1 = Math.max(w.y1, w.y2) + ht + ext;
+    for (let j = Math.max(0, Math.floor((by0 - y0) / cell)); j <= Math.min(ny - 1, Math.ceil((by1 - y0) / cell)); j++)
+      for (let i = Math.max(0, Math.floor((bx0 - x0) / cell)); i <= Math.min(nx - 1, Math.ceil((bx1 - x0) / cell)); i++) {
+        const cx = x0 + (i + 0.5) * cell - w.x1, cy = y0 + (j + 0.5) * cell - w.y1;
+        const a = cx * ux + cy * uy, b = -cx * uy + cy * ux;
+        if (a >= -ext && a <= len + ext && Math.abs(b) <= ht) blocked[j * nx + i] = 1;
+      }
+  }
+  const si = Math.floor((px - x0) / cell), sj = Math.floor((py - y0) / cell);
+  if (blocked[sj * nx + si]) return null;
+  const fill = new Uint8Array(nx * ny), stack = [sj * nx + si];
+  fill[sj * nx + si] = 1;
+  while (stack.length) {
+    const k = stack.pop()!, i = k % nx, j = (k - i) / nx;
+    if (i === 0 || j === 0 || i === nx - 1 || j === ny - 1) return null; // leaks to the outside
+    for (const n of [k - 1, k + 1, k - nx, k + nx]) if (!fill[n] && !blocked[n]) { fill[n] = 1; stack.push(n); }
+  }
+  // boundary edges, counter-clockwise around filled cells, on the corner lattice
+  const next = new Map<number, number[]>();
+  const K = (i: number, j: number) => j * (nx + 1) + i;
+  const add = (a: number, b: number) => { let l = next.get(a); if (!l) next.set(a, (l = [])); l.push(b); };
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    if (!fill[j * nx + i]) continue;
+    if (!fill[(j - 1) * nx + i]) add(K(i, j), K(i + 1, j));
+    if (!fill[j * nx + i + 1]) add(K(i + 1, j), K(i + 1, j + 1));
+    if (!fill[(j + 1) * nx + i]) add(K(i + 1, j + 1), K(i, j + 1));
+    if (!fill[j * nx + i - 1]) add(K(i, j + 1), K(i, j));
+  }
+  // trace all loops, keep the longest (outer boundary)
+  let best: number[] = [];
+  const used = new Set<string>();
+  for (const [start, outs] of next) for (const first of outs) {
+    if (used.has(start + '>' + first)) continue;
+    const loop = [start]; let cur = first, prev = start; used.add(start + '>' + first);
+    for (let guard = 0; cur !== start && guard < 4 * nx * ny; guard++) {
+      loop.push(cur);
+      const cand = (next.get(cur) || []).filter((n) => !used.has(cur + '>' + n));
+      if (!cand.length) break;
+      // at a pinch point prefer the sharpest left turn so loops stay separate
+      let pick = cand[0];
+      if (cand.length > 1) {
+        const pi = prev % (nx + 1), pj = (prev - pi) / (nx + 1), ci = cur % (nx + 1), cj = (cur - ci) / (nx + 1);
+        const dx = ci - pi, dy = cj - pj;
+        pick = cand.find((n) => { const ni = n % (nx + 1), nj = (n - ni) / (nx + 1); return (ni - ci) === -dy && (nj - cj) === dx; }) ?? cand[0];
+      }
+      used.add(cur + '>' + pick); prev = cur; cur = pick;
+    }
+    if (loop.length > best.length) best = loop;
+  }
+  if (best.length < 4) return null;
+  let pts: V2[] = best.map((k) => { const i = k % (nx + 1), j = (k - i) / (nx + 1); return [x0 + i * cell, y0 + j * cell]; });
+  pts = simplifyClosed(pts, cell * 1.6);
+  if (pts.length < 3) return null;
+  return ccw(snapToFaces(ccw(pts), walls, cell));
+}
+
+type Line = { px: number; py: number; dx: number; dy: number };
+const lineX = (a: Line, b: Line): V2 | null => {
+  const den = a.dx * b.dy - a.dy * b.dx;
+  if (Math.abs(den) < 1e-9) return null;
+  const t = ((b.px - a.px) * b.dy - (b.py - a.py) * b.dx) / den;
+  return [a.px + a.dx * t, a.py + a.dy * t];
+};
+
+/** moves every edge of the traced outline onto the wall face it follows, then rebuilds the corners as intersections */
+function snapToFaces(poly: V2[], walls: WallRect[], cell: number): V2[] {
+  const faces: (Line & { len: number })[] = [];
+  for (const w of walls) {
+    const len = Math.hypot(w.x2 - w.x1, w.y2 - w.y1); if (len < 1e-6) continue;
+    const dx = (w.x2 - w.x1) / len, dy = (w.y2 - w.y1) / len, nx = -dy * w.t / 2, ny = dx * w.t / 2;
+    faces.push({ px: w.x1 + nx, py: w.y1 + ny, dx, dy, len }, { px: w.x1 - nx, py: w.y1 - ny, dx, dy, len });
+  }
+  let edges: (Line & { snapped: boolean; L: number })[] = poly.map((p, i) => {
+    const q = poly[(i + 1) % poly.length], L = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+    const dx = (q[0] - p[0]) / L, dy = (q[1] - p[1]) / L, mx = (p[0] + q[0]) / 2, my = (p[1] + q[1]) / 2;
+    let best: (typeof faces)[number] | null = null, bd = cell * 3;
+    for (const f of faces) {
+      if (Math.abs(dx * f.dy - dy * f.dx) > 0.05) continue;
+      const along = (mx - f.px) * f.dx + (my - f.py) * f.dy;
+      if (along < -cell * 4 || along > f.len + cell * 4) continue;
+      const dist = Math.abs(-(mx - f.px) * f.dy + (my - f.py) * f.dx);
+      if (dist < bd) { bd = dist; best = f; }
+    }
+    return best ? { px: best.px, py: best.py, dx, dy, snapped: true, L } : { px: p[0], py: p[1], dx, dy, snapped: false, L };
+  });
+  // merge neighbouring edges on the same line, drop short corner chamfers between snapped edges
+  for (let pass = 0; pass < 3; pass++) {
+    const out: typeof edges = [];
+    for (let i = 0; i < edges.length; i++) {
+      const e = edges[i], prev = out[out.length - 1];
+      if (prev && Math.abs(prev.dx * e.dy - prev.dy * e.dx) < 1e-3 && Math.abs(-(e.px - prev.px) * prev.dy + (e.py - prev.py) * prev.dx) < cell) { prev.L += e.L; continue; }
+      if (!e.snapped && prev?.snapped) {
+        // run of short unsnapped edges (a stepped corner) between two snapped, non-parallel edges
+        let j = i, len = 0;
+        while (j < i + edges.length && !edges[j % edges.length].snapped && len < cell * 10) { len += edges[j % edges.length].L; j++; }
+        const nxt = edges[j % edges.length];
+        if (nxt.snapped && len < cell * 10 && Math.abs(prev.dx * nxt.dy - prev.dy * nxt.dx) > 0.1) { i = j - 1; continue; }
+      }
+      out.push({ ...e });
+    }
+    if (out.length > 2) {
+      const f = out[0], l = out[out.length - 1];
+      if (Math.abs(l.dx * f.dy - l.dy * f.dx) < 1e-3 && Math.abs(-(f.px - l.px) * l.dy + (f.py - l.py) * l.dx) < cell) { out.pop(); }
+    }
+    edges = out;
+  }
+  const res: V2[] = [];
+  for (let i = 0; i < edges.length; i++) {
+    const a = edges[(i - 1 + edges.length) % edges.length], b = edges[i];
+    const x = lineX(a, b);
+    if (x) res.push([Math.round(x[0] * 1000) / 1000, Math.round(x[1] * 1000) / 1000]);
+  }
+  // clean up: near-duplicate corners and corners on a straight line
+  let clean = res;
+  for (let pass = 0; pass < 3; pass++) {
+    const o: V2[] = [];
+    for (const q of clean) { const l = o[o.length - 1]; if (!l || Math.hypot(q[0] - l[0], q[1] - l[1]) > cell * 0.6) o.push(q); }
+    if (o.length > 2 && Math.hypot(o[0][0] - o[o.length - 1][0], o[0][1] - o[o.length - 1][1]) <= cell * 0.6) o.pop();
+    clean = o.filter((q, i) => {
+      const a2 = o[(i - 1 + o.length) % o.length], b2 = o[(i + 1) % o.length];
+      return distToSeg(q[0], q[1], a2, b2) > cell * 0.3;
+    });
+  }
+  return clean.length >= 3 ? clean : poly;
+}
+
+function rdp(p: V2[], eps: number): V2[] {
+  if (p.length < 3) return p;
+  const [a, b] = [p[0], p[p.length - 1]];
+  let idx = -1, dm = 0;
+  for (let i = 1; i < p.length - 1; i++) { const d = distToSeg(p[i][0], p[i][1], a, b); if (d > dm) { dm = d; idx = i; } }
+  if (dm <= eps) return [a, b];
+  return [...rdp(p.slice(0, idx + 1), eps).slice(0, -1), ...rdp(p.slice(idx), eps)];
+}
+function simplifyClosed(p: V2[], eps: number): V2[] {
+  // split at the point farthest from the first one, simplify both halves
+  let far = 0, dm = 0;
+  for (let i = 1; i < p.length; i++) { const d = Math.hypot(p[i][0] - p[0][0], p[i][1] - p[0][1]); if (d > dm) { dm = d; far = i; } }
+  const a = rdp(p.slice(0, far + 1), eps), b = rdp([...p.slice(far), p[0]], eps);
+  const out = [...a.slice(0, -1), ...b.slice(0, -1)];
+  return out.map(([x, y]) => [Math.round(x * 1000) / 1000, Math.round(y * 1000) / 1000] as V2);
+}
+
+/** wall endpoints offset for left / right alignment relative to the drawing direction */
+export function wallAxis(a: V2, b: V2, t: number, align: 'center' | 'left' | 'right'): [V2, V2] {
+  if (align === 'center') return [a, b];
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / len, ny = (b[0] - a[0]) / len, o = (align === 'left' ? 1 : -1) * t / 2;
+  return [[a[0] + nx * o, a[1] + ny * o], [b[0] + nx * o, b[1] + ny * o]];
+}

@@ -3,8 +3,8 @@ import { store, useStore, upd, dropResults } from '../store';
 import type { Floor, LumType, Room } from '../types';
 import { fmt, num, uid } from '../util';
 import { area, inside } from '../geometry';
-import { FURN, arrangeLums, calculate, deleteSelection, importLumFiles, setStandardObservers, suggestCount, updateFurniture, updateLums, updateRoom } from '../actions';
-import type { Furniture } from '../types';
+import { FURN, deleteWall, updateWall, arrangeLums, calculate, deleteSelection, importLumFiles, setStandardObservers, suggestCount, updateFurniture, updateLums, updateRoom } from '../actions';
+import type { Furniture, Wall } from '../types';
 import { compile } from '../photometry';
 import Polar from './Polar';
 
@@ -78,6 +78,18 @@ export function Sidebar({ onEditType }: { onEditType: (t: LumType | null) => voi
         })}
       </section>
       <section>
+        <h3>Wände <small className="muted">{p.walls.filter((w) => w.floorId === ui.floorId).length}</small></h3>
+        <div className="g3">
+          <NumField label="Dicke" unit="m" value={ui.wallT} min={0.03} max={1} onChange={(v) => store.ui({ wallT: v })} />
+          <NumField label="Höhe" unit="m" value={ui.wallH ?? (p.floors.find((f) => f.id === ui.floorId)?.height ?? 2.8)} min={1} max={20} onChange={(v) => store.ui({ wallH: v })} />
+          <label className="fld"><span>Achse</span><select value={ui.wallAlign} onChange={(e) => store.ui({ wallAlign: e.target.value as 'center' | 'left' | 'right' })}><option value="center">Mitte</option><option value="left">links</option><option value="right">rechts</option></select></label>
+        </div>
+        <div className="row2">
+          <button className={'btn sm' + (ui.tool === 'wall' ? ' pri' : '')} onClick={() => store.ui({ tool: 'wall', view: '2d' })}>Wand zeichnen</button>
+          <button className={'btn sm' + (ui.tool === 'fill' ? ' pri' : '')} onClick={() => store.ui({ tool: 'fill', view: '2d' })}>Raum füllen</button>
+        </div>
+      </section>
+      <section>
         <h3>Möbel <small className="muted">{p.furniture.filter((f) => f.floorId === ui.floorId).length} im Geschoss</small></h3>
         <select className="furnsel" value={ui.furnKind} onChange={(e) => store.ui({ furnKind: e.target.value, tool: 'furn' })}>
           {Object.entries(FURN).map(([k, v]) => <option key={k} value={k}>{v.name}</option>)}
@@ -86,7 +98,7 @@ export function Sidebar({ onEditType }: { onEditType: (t: LumType | null) => voi
       </section>
       <section className="grow">
         <h3>Leuchten</h3>
-        <div className="row2"><button className="btn sm" onClick={importLumFiles}>LDT/IES laden</button><button className="btn sm" onClick={() => onEditType(null)}>Eingeben …</button></div>
+        <div className="row2"><button className="btn sm pri" onClick={() => window.dispatchEvent(new Event('lp-library'))}>Bibliothek …</button><button className="btn sm" onClick={importLumFiles}>LDT/IES/ZIP laden</button><button className="btn sm" onClick={() => onEditType(null)}>Eingeben …</button></div>
         {p.types.map((t) => {
           const used = p.lums.filter((l) => l.typeId === t.id).length;
           return (
@@ -110,6 +122,7 @@ export function Props({ onEditType, quality }: { onEditType: (t: LumType | null)
   if (sel?.kind === 'lum') { const l = p.lums.find((x) => x.id === sel.id); if (l) return <MultiLum ids={[l.id]} />; }
   if (sel?.kind === 'type') { const t = p.types.find((x) => x.id === sel.id); if (t) return <TypeProps t={t} onEdit={onEditType} />; }
   if (sel?.kind === 'furn') { const f = p.furniture.find((x) => x.id === sel.id); if (f) return <FurnProps f={f} />; }
+  if (sel?.kind === 'wall') { const w = p.walls.find((x) => x.id === sel.id); if (w) return <WallProps w={w} />; }
   if (sel?.kind === 'underlay') {
     const u = p.underlays.find((x) => x.id === sel.id);
     if (u) return (
@@ -371,6 +384,26 @@ function FurnProps({ f }: { f: Furniture }) {
       )}
       <p className="muted">Ziehen verschiebt, R dreht um 90°, Pfeiltasten schieben 5 cm, Entf löscht.</p>
       <button className="btn danger" onClick={deleteSelection}>Möbel löschen</button>
+    </div>
+  );
+}
+
+function WallProps({ w }: { w: Wall }) {
+  const { project: p, ui } = useStore();
+  const len = Math.hypot(w.x2 - w.x1, w.y2 - w.y1);
+  return (
+    <div className="props">
+      <h2>Wand</h2>
+      <p className="muted">Länge {fmt(len, 2)} m, von {fmt(w.x1, 2)} / {fmt(w.y1, 2)} bis {fmt(w.x2, 2)} / {fmt(w.y2, 2)}</p>
+      <div className="g3">
+        <NumField label="Dicke" unit="m" value={w.t} min={0.03} max={1} onChange={(v) => updateWall(w.id, { t: v })} />
+        <NumField label="Höhe" unit="m" value={w.h} min={0.5} max={20} onChange={(v) => updateWall(w.id, { h: v })} />
+        <NumField label="Länge" unit="m" value={len} min={0.05} onChange={(v) => { const k = v / (len || 1); updateWall(w.id, { x2: w.x1 + (w.x2 - w.x1) * k, y2: w.y1 + (w.y2 - w.y1) * k }); }} />
+      </div>
+      <button className="btn sm" onClick={() => store.edit((q) => ({ ...q, walls: q.walls.map((x) => (x.floorId === w.floorId ? { ...x, h: w.h } : x)) }))}>Alle Wände des Geschosses auf {fmt(w.h, 2)} m</button>
+      <p className="muted">Räume entstehen mit „Raum füllen“: in den umschlossenen Bereich klicken. Die Raumhöhe kommt von den Wänden und lässt sich beim Raum ändern. Freistehende Wände in einem Raum werfen in der Berechnung Schatten.</p>
+      <button className="btn danger" onClick={() => deleteWall(w.id)}>Wand löschen</button>
+      <span hidden>{p.walls.length}{ui.floorId}</span>
     </div>
   );
 }

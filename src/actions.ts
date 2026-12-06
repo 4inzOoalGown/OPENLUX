@@ -1,7 +1,8 @@
 import { store, serialize, deserialize, newProject, dropResults, upd } from './store';
-import type { Furniture, Lum, LumType, Project, Room, RoomResult, Underlay, V2 } from './types';
-import { bbox, ccw, distToPoly, inside, labelPoint, standardObservers } from './geometry';
-import { parseLumFile, compile } from './photometry';
+import type { Furniture, Lum, LumType, Project, Room, RoomResult, Underlay, V2, Wall } from './types';
+import { bbox, ccw, distToPoly, distToSeg, inside, labelPoint, regionFromWalls, standardObservers, wallAxis } from './geometry';
+import { compile } from './photometry';
+import { addToLibrary, parseLumFiles, type RawLumFile } from './library';
 import { decodeText, uid } from './util';
 import { runCalc } from './calc/client';
 import type { CadData } from './cad/import';
@@ -16,6 +17,11 @@ declare global {
       setTitle(t: string): Promise<void>;
       confirm(o: { message: string; detail?: string; buttons?: string[] }): Promise<number>;
       initialFile(): Promise<string | null>;
+      libLoad(): Promise<string>;
+      libSave(json: string): Promise<string>;
+      openLum(o: { folder?: boolean }): Promise<{ name: string; from?: string; data: Uint8Array }[] | null>;
+      readLumPaths(paths: string[]): Promise<{ name: string; from?: string; data: Uint8Array }[]>;
+      pathOf(file: File): string;
       onOpenPath(cb: (p: string) => void): void;
     };
   }
@@ -61,7 +67,9 @@ export async function saveProject(as: boolean) {
 export async function pickPlan(): Promise<{ name: string; data: CadData } | null> {
   const f = await window.lp.openFile({ title: 'Grundriss importieren', filters: [{ name: 'CAD-Pläne', extensions: ['dwg', 'dxf'] }] });
   if (!f) return null;
-  const { name, data } = f[0];
+  return parsePlan(f[0].name, f[0].data);
+}
+export async function parsePlan(name: string, data: Uint8Array): Promise<{ name: string; data: CadData } | null> {
   store.ui({ busy: `Lese ${name} …`, progress: 0 });
   try {
     const mod = await import('./cad/import');
@@ -93,18 +101,41 @@ export function addUnderlay(name: string, cad: CadData, factor: number, hidden: 
 }
 
 // ------------- luminaire types
-export async function importLumFiles() {
-  const f = await window.lp.openFile({ title: 'Leuchtendaten laden', filters: [{ name: 'Lichtverteilung', extensions: ['ldt', 'ies'] }], multi: true });
-  if (!f) return;
-  const ok: LumType[] = [], bad: string[] = [];
-  for (const file of f) {
-    try { ok.push(parseLumFile(decodeText(file.data), file.name)); } catch (e) { bad.push(`${file.name}: ${(e as Error).message}`); }
-  }
-  if (ok.length) {
-    store.edit((p) => ({ ...p, types: [...p.types, ...ok], activeTypeId: ok[0].id }));
-    store.ui({ sel: { kind: 'type', id: ok[0].id } });
-  }
-  status(`${ok.length} Leuchte(n) geladen${bad.length ? `, Fehler: ${bad.join('; ')}` : ''}`);
+/** adds parsed luminaire files to the project (and to the library) */
+async function takeLumFiles(files: RawLumFile[] | null, toProject: boolean) {
+  if (!files) return;
+  if (!files.length) { status('Keine LDT- oder IES-Dateien gefunden'); return; }
+  store.ui({ busy: `Lese ${files.length} Leuchtendatei(en) …` });
+  try {
+    const { ok, bad } = parseLumFiles(files);
+    const added = await addToLibrary(ok, files[0]?.from);
+    if (toProject && ok.length) {
+      const fresh = ok.map((t) => ({ ...t, id: uid('t') }));
+      store.edit((p) => ({ ...p, types: [...p.types, ...fresh], activeTypeId: fresh[0].id }));
+      store.ui({ sel: { kind: 'type', id: fresh[0].id } });
+    }
+    status(`${ok.length} Leuchte(n) gelesen${toProject ? ' und ins Projekt übernommen' : ''}, ${added} neu in der Bibliothek${bad.length ? `. Nicht lesbar: ${bad.slice(0, 3).join('; ')}${bad.length > 3 ? ` und ${bad.length - 3} weitere` : ''}` : ''}`);
+  } finally { store.ui({ busy: null }); }
+}
+export async function importLumFiles() { await takeLumFiles(await window.lp.openLum({}), true); }
+export async function importLumToLibrary(folder: boolean) { await takeLumFiles(await window.lp.openLum({ folder }), false); }
+export function addFromLibrary(t: LumType) {
+  const copy: LumType = { ...t, id: uid('t') };
+  delete (copy as Partial<{ added: string; from: string; lmw: number }> & LumType).added;
+  store.edit((p) => ({ ...p, types: [...p.types, copy], activeTypeId: copy.id }));
+  store.ui({ status: `${t.name} ins Projekt übernommen und zum Setzen gewählt` });
+}
+
+/** files dropped onto the window: luminaire data, plans or projects */
+export async function handleDrop(files: File[], onPlan: (name: string, data: CadData) => void) {
+  const paths = files.map((f) => window.lp.pathOf(f)).filter(Boolean);
+  const lum = paths.filter((p) => /\.(ldt|ies|zip)$/i.test(p));
+  const plan = paths.find((p) => /\.(dwg|dxf)$/i.test(p));
+  const proj = paths.find((p) => /\.lpj$/i.test(p));
+  if (lum.length) await takeLumFiles(await window.lp.readLumPaths(lum), true);
+  if (plan) { const f = await window.lp.readFile(plan); if (f) { const r = await parsePlan(f.name, f.data); if (r) onPlan(r.name, r.data); } }
+  if (proj) await openPath(proj);
+  if (!lum.length && !plan && !proj) status('Diese Dateien kann der Lichtplaner nicht öffnen (LDT, IES, ZIP, DWG, DXF, LPJ)');
 }
 
 export function saveType(t: LumType) {
@@ -122,11 +153,11 @@ export function roomAt(p: Project, floorId: string, x: number, y: number): Room 
   return rs.length ? rs[rs.length - 1] : null;
 }
 
-export function createRoom(poly: V2[]) {
+export function createRoom(poly: V2[], height?: number) {
   const p = P(), f = p.floors.find((x) => x.id === U().floorId)!;
   const n = p.rooms.filter((r) => r.floorId === f.id).length + 1;
   const room: Room = {
-    id: uid('r'), floorId: f.id, name: `Raum ${n}`, poly: ccw(poly), height: f.height, workplane: 0.8, border: 0.5,
+    id: uid('r'), floorId: f.id, name: `Raum ${n}`, poly: ccw(poly), height: height ?? f.height, workplane: 0.8, border: 0.5,
     rc: 0.7, rw: 0.5, rf: 0.2, mf: 0.8, targetEm: 500, targetU0: 0.6, ugrLimit: 19, observers: [],
   };
   store.edit((q) => ({ ...q, rooms: [...q.rooms, room] }));
@@ -168,6 +199,7 @@ export function deleteSelection() {
     return;
   }
   if (sel?.kind === 'furn') { deleteFurniture(sel.id); return; }
+  if (sel?.kind === 'wall') { deleteWall(sel.id); return; }
   if (sel?.kind === 'room') {
     store.edit((p) => {
       const r = p.rooms.find((x) => x.id === sel.id)!;
@@ -246,7 +278,7 @@ export async function calculate(roomIds: string[], quality: number) {
       if (!lums.length) { errs.push(`${r.name}: keine Leuchten`); tick(r.id, 1); continue; }
       try {
         const room = r.observers?.length ? r : { ...r, observers: standardObservers(r.poly) };
-        const furniture = p.furniture.filter((f) => f.floorId === r.floorId && inside(r.poly, f.x, f.y));
+        const furniture = [...p.furniture.filter((f) => f.floorId === r.floorId && inside(r.poly, f.x, f.y)), ...innerWalls(p, r)];
         const res = await runCalc({ room, furniture, lums: lums.map((l) => ({ x: l.x, y: l.y, z: l.z, rot: l.rot, typeId: l.typeId })), types, quality }, (f) => tick(r.id, f));
         done.push(res);
       } catch (e) { errs.push(`${r.name}: ${(e as Error).message}`); }
@@ -318,4 +350,63 @@ export async function openPath(path: string) {
   if (!f) { status(`Datei nicht lesbar: ${path}`); return; }
   try { store.load(deserialize(decodeText(f.data)), f.path); status(`Geöffnet: ${f.name}`); window.dispatchEvent(new Event('lp-fit')); }
   catch (e) { status('Fehler beim Öffnen: ' + (e as Error).message); }
+}
+
+// ------------- walls
+export function addWall(a: V2, b: V2) {
+  const u = U(), f = P().floors.find((x) => x.id === u.floorId)!;
+  if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.02) return;
+  const [p1, p2] = wallAxis(a, b, u.wallT, u.wallAlign);
+  const w: Wall = { id: uid('w'), floorId: f.id, x1: p1[0], y1: p1[1], x2: p2[0], y2: p2[1], t: u.wallT, h: u.wallH ?? f.height };
+  store.edit((p) => ({ ...p, walls: [...p.walls, w] }));
+}
+export function updateWall(id: string, patch: Partial<Wall>) {
+  store.edit((p) => ({ ...p, walls: p.walls.map((w) => (w.id === id ? { ...w, ...patch } : w)) }));
+}
+export function deleteWall(id: string) {
+  store.edit((p) => ({ ...p, walls: p.walls.filter((w) => w.id !== id) }));
+  store.ui({ sel: null, status: 'Wand gelöscht' });
+}
+
+/** room from the area enclosed by walls around a clicked point; room height = lowest surrounding wall */
+export function fillRoom(x: number, y: number) {
+  const p = P(), fid = U().floorId, walls = p.walls.filter((w) => w.floorId === fid);
+  if (!walls.length) { status('Zuerst Wände zeichnen, dann in den umschlossenen Bereich klicken'); return; }
+  const poly = regionFromWalls(walls, x, y);
+  if (!poly) { status('Kein geschlossener Raum: Die Wände müssen den Bereich ringsum schliessen (Türöffnungen vorerst durchzeichnen)'); return; }
+  const near = walls.filter((w) => poly.some((q, i) => { const r = poly[(i + 1) % poly.length]; const m = (w.t / 2) + 0.06; return distToSeg((w.x1 + w.x2) / 2, (w.y1 + w.y2) / 2, q, r) < m || distToSeg(q[0], q[1], [w.x1, w.y1], [w.x2, w.y2]) < m; }));
+  const h = near.length ? Math.min(...near.map((w) => w.h)) : undefined;
+  createRoom(poly, h);
+}
+
+/** walls standing inside a room (not on its boundary) act as obstacles in the calculation */
+export function innerWalls(p: Project, r: Room): Furniture[] {
+  return p.walls.filter((w) => w.floorId === r.floorId).flatMap((w) => {
+    const mx = (w.x1 + w.x2) / 2, my = (w.y1 + w.y2) / 2, len = Math.hypot(w.x2 - w.x1, w.y2 - w.y1);
+    if (len < 0.05 || !inside(r.poly, mx, my) || distToPoly(r.poly, mx, my) < w.t / 2 + 0.03) return [];
+    return [{ id: w.id, floorId: w.floorId, kind: 'wall', name: 'Wand', x: mx, y: my, w: len, d: w.t, z0: 0, z1: Math.min(w.h, r.height), rot: Math.atan2(w.y2 - w.y1, w.x2 - w.x1) * 180 / Math.PI, rho: r.rw, task: false }];
+  });
+}
+
+/** makes the clicked point the origin of the storey: plans, walls, rooms, luminaires and furniture move together */
+export function setOrigin(x: number, y: number) {
+  const fid = U().floorId;
+  store.edit((p) => {
+    const ids = p.rooms.filter((r) => r.floorId === fid).map((r) => r.id);
+    return dropResults({
+      ...p,
+      underlays: p.underlays.map((u) => {
+        if (u.floorId !== fid) return u;
+        const segs = new Float32Array(u.segs.length);
+        for (let i = 0; i < segs.length; i += 2) { segs[i] = u.segs[i] - x; segs[i + 1] = u.segs[i + 1] - y; }
+        return { ...u, segs };
+      }),
+      walls: p.walls.map((w) => (w.floorId === fid ? { ...w, x1: w.x1 - x, y1: w.y1 - y, x2: w.x2 - x, y2: w.y2 - y } : w)),
+      rooms: p.rooms.map((r) => (r.floorId === fid ? { ...r, poly: r.poly.map(([a, b]) => [a - x, b - y] as V2), observers: r.observers?.map((o) => ({ ...o, x: o.x - x, y: o.y - y })) } : r)),
+      lums: p.lums.map((l) => (l.floorId === fid ? { ...l, x: l.x - x, y: l.y - y } : l)),
+      furniture: p.furniture.map((f) => (f.floorId === fid ? { ...f, x: f.x - x, y: f.y - y } : f)),
+    }, ids);
+  });
+  store.ui({ tool: 'select', status: 'Nullpunkt gesetzt: dieser Punkt ist jetzt 0 / 0' });
+  window.dispatchEvent(new Event('lp-fit'));
 }

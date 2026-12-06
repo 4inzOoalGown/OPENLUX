@@ -108,11 +108,12 @@ export function parseLDT(txt: string, fileName = ''): LumType {
 
 export function parseIES(txt: string, fileName = ''): LumType {
   const lines = txt.split(/\r?\n/);
-  let name = '', maker = '', k = 0;
+  let name = '', maker = '', cat = '', k = 0;
   for (; k < lines.length; k++) {
     const l = lines[k].trim(), m = l.match(/^\[(\w+)\]\s*(.*)$/);
     if (m) {
-      if (/^(LUMINAIRE|LUMCAT)$/i.test(m[1]) && !name) name = m[2];
+      if (/^LUMINAIRE$/i.test(m[1])) name = m[2].trim();
+      if (/^LUMCAT$/i.test(m[1])) cat = m[2].trim();
       if (/MANUFAC/i.test(m[1])) maker = m[2];
     }
     if (/^TILT\s*=/i.test(l)) break;
@@ -135,7 +136,7 @@ export function parseIES(txt: string, fileName = ''): LumType {
   const phot: Phot = { cs: hA, gs: vA, vals, sym };
   const cmp = compile(phot);
   return {
-    id: uid('t'), name: name || fileName || 'IES-Leuchte', maker,
+    id: uid('t'), name: (name && cat && !name.includes(cat) ? `${name} (${cat})` : name || cat) || fileName || 'IES-Leuchte', maker,
     flux: lpl > 0 ? cmp.flux : cmp.flux, watt: Number.isFinite(watts) ? watts : 0,
     L: Math.abs(lg) * f, W: Math.abs(wd) * f, phot, source: 'ies', fileName,
   };

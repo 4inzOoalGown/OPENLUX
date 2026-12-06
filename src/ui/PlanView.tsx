@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { store, useStore } from '../store';
 import type { Project, Room, Underlay, V2 } from '../types';
 import { bbox, inside, labelPoint, distToSeg } from '../geometry';
-import { addFurniture, addObserver, createRoom, placeLum, roomAt, updateFurniture, updateLums, deleteSelection } from '../actions';
+import { addFurniture, addObserver, addWall, createRoom, fillRoom, placeLum, roomAt, setOrigin, updateFurniture, updateLums, deleteSelection } from '../actions';
+import { wallAxis } from '../geometry';
 import { falseColor, fmt } from '../util';
 
 type View = { s: number; ox: number; oy: number };
@@ -79,10 +80,11 @@ export default function PlanView({ onScale }: { onScale: (a: V2, b: V2) => void 
   const rooms = p.rooms.filter((r) => r.floorId === floorId);
   const lums = p.lums.filter((l) => l.floorId === floorId);
   const furn = p.furniture.filter((f) => f.floorId === floorId);
+  const walls = p.walls.filter((w) => w.floorId === floorId);
 
   // snap index
   const snapRef = useRef<{ key: string; idx: SnapIndex } | null>(null);
-  const snapKey = unders.map((u) => u.id + u.hidden.length).join() + '|' + rooms.map((r) => r.id + r.poly.length + r.poly[0]?.[0]).join();
+  const snapKey = unders.map((u) => u.id + u.hidden.length).join() + '|' + rooms.map((r) => r.id + r.poly.length + r.poly[0]?.[0]).join() + '|' + walls.map((w) => w.id + w.x1 + w.y2).join();
   if (!snapRef.current || snapRef.current.key !== snapKey) {
     const pts: number[] = [];
     for (const u of unders) {
@@ -90,6 +92,11 @@ export default function PlanView({ onScale }: { onScale: (a: V2, b: V2) => void 
       for (let i = 0, k = 0; i < u.segs.length; i += 4, k++) if (!hid.has(u.layerOf[k])) pts.push(u.segs[i], u.segs[i + 1], u.segs[i + 2], u.segs[i + 3]);
     }
     rooms.forEach((r) => r.poly.forEach(([x, y]) => pts.push(x, y)));
+    walls.forEach((w) => {
+      pts.push(w.x1, w.y1, w.x2, w.y2);
+      const len = Math.hypot(w.x2 - w.x1, w.y2 - w.y1) || 1, nx = -(w.y2 - w.y1) / len * w.t / 2, ny = (w.x2 - w.x1) / len * w.t / 2;
+      pts.push(w.x1 + nx, w.y1 + ny, w.x2 + nx, w.y2 + ny, w.x1 - nx, w.y1 - ny, w.x2 - nx, w.y2 - ny);
+    });
     snapRef.current = { key: snapKey, idx: new SnapIndex(pts) };
   }
 
@@ -143,6 +150,8 @@ export default function PlanView({ onScale }: { onScale: (a: V2, b: V2) => void 
       bgRef.current = { key: bgKey, cv: bc };
     }
     g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(bgRef.current.cv, 0, 0); g.restore();
+    // origin marker
+    { const [ox, oy] = toS(0, 0, v); g.strokeStyle = '#c01628'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(ox, oy); g.lineTo(ox + 26, oy); g.moveTo(ox, oy); g.lineTo(ox, oy - 26); g.stroke(); g.fillStyle = '#c01628'; g.font = '11px Segoe UI'; g.textAlign = 'left'; g.fillText('0/0', ox + 4, oy + 13); }
     // rooms
     const sm = scaleMaxOf(p, floorId);
     for (const r of rooms) {
@@ -170,6 +179,16 @@ export default function PlanView({ onScale }: { onScale: (a: V2, b: V2) => void 
           }
         }
       }
+    }
+    // walls
+    for (const w of walls) {
+      const sel = ui.sel?.kind === 'wall' && ui.sel.id === w.id;
+      const len = Math.hypot(w.x2 - w.x1, w.y2 - w.y1) || 1, nx = -(w.y2 - w.y1) / len * w.t / 2, ny = (w.x2 - w.x1) / len * w.t / 2;
+      W2(() => {
+        g.beginPath(); g.moveTo(w.x1 + nx, w.y1 + ny); g.lineTo(w.x2 + nx, w.y2 + ny); g.lineTo(w.x2 - nx, w.y2 - ny); g.lineTo(w.x1 - nx, w.y1 - ny); g.closePath();
+        g.fillStyle = sel ? 'rgba(27,90,194,0.55)' : 'rgba(55,58,64,0.78)'; g.fill();
+        g.strokeStyle = sel ? '#1b5ac2' : '#15171a'; g.lineWidth = 1 / v.s; g.stroke();
+      });
     }
     // furniture
     const taskById = new Map<string, { Em: number; U0: number; pts: [number, number, number][] }>();
@@ -238,7 +257,13 @@ export default function PlanView({ onScale }: { onScale: (a: V2, b: V2) => void 
       r?.poly.forEach(([x, y]) => { const [sx, sy] = toS(x, y, v); g.fillStyle = '#fff'; g.strokeStyle = '#1b5ac2'; g.lineWidth = 1.5; g.fillRect(sx - 4, sy - 4, 8, 8); g.strokeRect(sx - 4, sy - 4, 8, 8); });
     }
     // draft
-    if (draft.length || (ui.tool === 'rect' && drag.current?.kind === 'rect')) {
+    if (ui.tool === 'wall' && draft.length && hover) {
+      const [a, b] = wallAxis(draft[0], hover.w, ui.wallT, ui.wallAlign);
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / len * ui.wallT / 2, ny = (b[0] - a[0]) / len * ui.wallT / 2;
+      W2(() => { g.beginPath(); g.moveTo(a[0] + nx, a[1] + ny); g.lineTo(b[0] + nx, b[1] + ny); g.lineTo(b[0] - nx, b[1] - ny); g.lineTo(a[0] - nx, a[1] - ny); g.closePath(); g.fillStyle = 'rgba(27,90,194,0.35)'; g.fill(); });
+      const [mx, my] = toS((draft[0][0] + hover.w[0]) / 2, (draft[0][1] + hover.w[1]) / 2, v);
+      g.font = '12px Segoe UI'; g.fillStyle = '#1b5ac2'; g.textAlign = 'center'; g.fillText(`${fmt(Math.hypot(hover.w[0] - draft[0][0], hover.w[1] - draft[0][1]), 2)} m`, mx, my - 10);
+    } else if (draft.length || (ui.tool === 'rect' && drag.current?.kind === 'rect')) {
       const pts = [...draft]; if (hover) pts.push(hover.w);
       let poly = pts;
       if (ui.tool === 'rect' && drag.current?.kind === 'rect' && hover) { const a = drag.current.w0, b = hover.w; poly = [a, [b[0], a[1]], b, [a[0], b[1]]]; }
@@ -319,6 +344,16 @@ export default function PlanView({ onScale }: { onScale: (a: V2, b: V2) => void 
     if (tool === 'lum') { const { w } = pick(sx, sy, raw, false); placeLum(w[0], w[1]); return; }
     if (tool === 'obs') { addObserver(Math.round(raw[0] * 100) / 100, Math.round(raw[1] * 100) / 100); return; }
     if (tool === 'furn') { const { w } = pick(sx, sy, raw, false); addFurniture(w[0], w[1]); return; }
+    if (tool === 'fill') { fillRoom(raw[0], raw[1]); return; }
+    if (tool === 'origin') { const { w } = pick(sx, sy, raw, false); setOrigin(w[0], w[1]); return; }
+    if (tool === 'wall') {
+      const { w } = pick(sx, sy, raw, e.shiftKey);
+      if (e.detail === 2) { setDraft([]); return; }
+      const last = draft[draft.length - 1];
+      if (last) addWall(last, w);
+      setDraft([w]);
+      return;
+    }
     // select tool
     if (ui.sel?.kind === 'room') {
       const rm = rooms.find((x) => x.id === ui.sel!.id);
@@ -344,6 +379,8 @@ export default function PlanView({ onScale }: { onScale: (a: V2, b: V2) => void 
       drag.current = { kind: 'furn', sx, sy, v0: view, w0: raw, ids: [fu.id], orig: new Map([[fu.id, [fu.x, fu.y] as V2]]), moved: false };
       return;
     }
+    const wl = [...walls].reverse().find((w) => { const len = Math.hypot(w.x2 - w.x1, w.y2 - w.y1) || 1, dx = raw[0] - w.x1, dy = raw[1] - w.y1, a = (dx * (w.x2 - w.x1) + dy * (w.y2 - w.y1)) / len, b = Math.abs(-dx * (w.y2 - w.y1) + dy * (w.x2 - w.x1)) / len; return a >= -0.02 && a <= len + 0.02 && b <= w.t / 2 + 4 / view.s; });
+    if (wl) { store.ui({ sel: { kind: 'wall', id: wl.id }, multi: [] }); drag.current = { kind: 'pan', sx, sy, v0: view, w0: raw }; return; }
     const rm = roomAt(p, floorId, raw[0], raw[1]);
     store.ui({ sel: rm ? { kind: 'room', id: rm.id } : null, multi: [] });
     drag.current = { kind: 'pan', sx, sy, v0: view, w0: raw };
@@ -403,6 +440,7 @@ export default function PlanView({ onScale }: { onScale: (a: V2, b: V2) => void 
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') { setDraft([]); setHover(null); store.ui({ tool: 'select', sel: null, multi: [] }); }
     else if (e.key === 'Enter' && ui.tool === 'room' && draft.length >= 3) { createRoom(draft); setDraft([]); }
+    else if (e.key === 'Enter' && ui.tool === 'wall') { setDraft([]); }
     else if (e.key === 'Backspace' && draft.length) { setDraft(draft.slice(0, -1)); }
     else if (e.key === 'Delete') deleteSelection();
     else if ((e.key === 'r' || e.key === 'R') && ui.sel?.kind === 'furn') updateFurniture([ui.sel.id], (f) => ({ rot: (f.rot + 90) % 360 }));
@@ -423,7 +461,7 @@ export default function PlanView({ onScale }: { onScale: (a: V2, b: V2) => void 
     }
   };
 
-  useEffect(() => { if (ui.tool !== 'room' && ui.tool !== 'scale') setDraft([]); }, [ui.tool]);
+  useEffect(() => { if (ui.tool !== 'room' && ui.tool !== 'scale' && ui.tool !== 'wall') setDraft([]); }, [ui.tool]);
 
   return (
     <div className="plan">
@@ -443,6 +481,9 @@ function hint(tool: string, n: number) {
     case 'room': return n < 3 ? 'Raum zeichnen: Ecken anklicken (fängt an Planlinien). Shift = rechtwinklig. Rücktaste = letzten Punkt löschen.' : 'Ersten Punkt anklicken, Doppelklick oder Enter schliesst den Raum. Esc bricht ab.';
     case 'rect': return 'Rechteckraum: erste Ecke drücken, zur Gegenecke ziehen, loslassen.';
     case 'lum': return 'Leuchte setzen: in den Raum klicken. Typ links in der Leuchtenliste wählen.';
+    case 'wall': return n === 0 ? 'Wand: Anfangspunkt anklicken (rastet an Planlinien und Wandecken ein). Dicke, Höhe und Ausrichtung links unter „Wände“.' : 'Nächsten Punkt anklicken, die Wand wird fortgesetzt. Shift = rechtwinklig. Doppelklick, Enter oder Esc beendet.';
+    case 'fill': return 'Raum füllen: in einen von Wänden umschlossenen Bereich klicken. Der Raum entsteht an den Wandinnenseiten, mit der Wandhöhe als Raumhöhe.';
+    case 'origin': return 'Nullpunkt: Punkt anklicken (z. B. Gebäudeecke). Plan, Wände, Räume und Leuchten dieses Geschosses werden verschoben, so dass er 0 / 0 wird.';
     case 'furn': return 'Möbel setzen: Vorlage links unter „Möbel“ wählen, dann in den Plan klicken. Danach ziehen, R dreht um 90°, Masse rechts ändern.';
     case 'obs': return 'UGR-Beobachter: Standort im Raum anklicken. Blickrichtung zeigt zur Raummitte und lässt sich rechts beim Raum ändern.';
     case 'scale': return n === 0 ? 'Massstab: ersten Punkt einer bekannten Strecke anklicken.' : 'Zweiten Punkt anklicken, dann die echte Länge eingeben.';

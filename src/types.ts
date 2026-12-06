@@ -117,6 +117,15 @@ export interface Furniture {
   task: boolean;
 }
 
+/** wall drawn on the plan; the axis runs from (x1, y1) to (x2, y2), thickness t, height h */
+export interface Wall {
+  id: string;
+  floorId: string;
+  x1: number; y1: number; x2: number; y2: number;
+  t: number;
+  h: number;
+}
+
 export interface TaskResult { id: string; name: string; Em: number; Emin: number; Emax: number; U0: number; n: number; pts: [number, number, number][] }
 
 export interface SurfaceResult { name: string; rho: number; E: number; Emin: number; Emax: number; L: number }
@@ -149,6 +158,7 @@ export interface Project {
   types: LumType[];
   lums: Lum[];
   furniture: Furniture[];
+  walls: Wall[];
   results: Record<string, RoomResult>;
   activeTypeId: string | null;
 }
