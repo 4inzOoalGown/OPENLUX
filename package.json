@@ -1,0 +1,62 @@
+{
+  "name": "lichtplaner",
+  "version": "0.1.0",
+  "description": "OPENLUX Lichtplaner: Lichtberechnung mit DWG/DXF-Grundriss, LDT/IES-Leuchtendaten und Radiosity",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "vite build",
+    "app": "vite build && electron .",
+    "dist": "vite build && electron-builder --win dir --config.directories.output=%LOCALAPPDATA%\\\\Programs\\\\Lichtplaner",
+    "test": "vite build --config vite.test.config.ts && node tests/.out/engine.test.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "GPL-3.0-or-later",
+  "type": "commonjs",
+  "dependencies": {},
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.187.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "@mlightcad/libredwg-web": "^0.9.10",
+    "dxf-parser": "^1.1.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "^0.187.0"
+  },
+  "productName": "Lichtplaner",
+  "build": {
+    "appId": "ch.lichtplaner.app",
+    "productName": "Lichtplaner",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**",
+      "electron/**",
+      "package.json"
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        "dir"
+      ],
+      "signAndEditExecutable": false
+    },
+    "electronLanguages": [
+      "de",
+      "en-US"
+    ]
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/4inzOoalGown/OPENLUX.git"
+  }
+}

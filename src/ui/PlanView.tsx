@@ -1,0 +1,381 @@
+import { useEffect, useRef, useState } from 'react';
+import { store, useStore } from '../store';
+import type { Project, Room, Underlay, V2 } from '../types';
+import { bbox, inside, labelPoint, distToSeg } from '../geometry';
+import { createRoom, placeLum, roomAt, updateLums, deleteSelection } from '../actions';
+import { falseColor, fmt } from '../util';
+
+type View = { s: number; ox: number; oy: number };
+
+/** endpoint snap index */
+class SnapIndex {
+  cell = 0.5; map = new Map<string, number[]>();
+  constructor(pts: number[]) { for (let i = 0; i < pts.length; i += 2) this.add(pts[i], pts[i + 1]); }
+  key(x: number, y: number) { return Math.floor(x / this.cell) + ',' + Math.floor(y / this.cell); }
+  add(x: number, y: number) { const k = this.key(x, y); let a = this.map.get(k); if (!a) { a = []; this.map.set(k, a); } a.push(x, y); }
+  near(x: number, y: number, tol: number): V2 | null {
+    const r = Math.ceil(tol / this.cell); const cx = Math.floor(x / this.cell), cy = Math.floor(y / this.cell);
+    let best: V2 | null = null, bd = tol;
+    for (let i = -r; i <= r; i++) for (let j = -r; j <= r; j++) {
+      const a = this.map.get((cx + i) + ',' + (cy + j)); if (!a) continue;
+      for (let k = 0; k < a.length; k += 2) { const d = Math.hypot(a[k] - x, a[k + 1] - y); if (d < bd) { bd = d; best = [a[k], a[k + 1]]; } }
+    }
+    return best;
+  }
+}
+
+const pathCache = new Map<string, Path2D>();
+function underlayPath(u: Underlay): Path2D {
+  const key = u.id + '|' + u.hidden.join('|');
+  let p = pathCache.get(key);
+  if (p) return p;
+  p = new Path2D();
+  const hid = new Set(u.hidden.map((h) => u.layers.indexOf(h)));
+  for (let i = 0, k = 0; i < u.segs.length; i += 4, k++) {
+    if (hid.has(u.layerOf[k])) continue;
+    p.moveTo(u.segs[i], u.segs[i + 1]); p.lineTo(u.segs[i + 2], u.segs[i + 3]);
+  }
+  pathCache.set(key, p);
+  return p;
+}
+
+const imgCache = new WeakMap<object, HTMLCanvasElement>();
+function resultImage(r: Project['results'][string], scaleMax: number): HTMLCanvasElement {
+  const key = r.disp as object;
+  let c = imgCache.get(key);
+  if (c && (c as any)._sm === scaleMax) return c;
+  c = document.createElement('canvas'); c.width = r.disp.cols; c.height = r.disp.rows;
+  const g = c.getContext('2d')!, im = g.createImageData(c.width, c.height);
+  for (let j = 0; j < r.disp.rows; j++) for (let i = 0; i < r.disp.cols; i++) {
+    const v = r.disp.vals[j * r.disp.cols + i], o = (j * r.disp.cols + i) * 4;
+    if (v == null) { im.data[o + 3] = 0; continue; }
+    const [R, G, B] = falseColor(v / scaleMax);
+    im.data[o] = R; im.data[o + 1] = G; im.data[o + 2] = B; im.data[o + 3] = 235;
+  }
+  g.putImageData(im, 0, 0);
+  (c as any)._sm = scaleMax;
+  imgCache.set(key, c);
+  return c;
+}
+
+export function scaleMaxOf(p: Project, floorId: string) {
+  let m = 0;
+  p.rooms.filter((r) => r.floorId === floorId).forEach((r) => { const res = p.results[r.id]; if (res) m = Math.max(m, res.Emax, r.targetEm * 1.4); });
+  return m || 1000;
+}
+
+export default function PlanView({ onScale }: { onScale: (a: V2, b: V2) => void }) {
+  const { project: p, ui } = useStore();
+  const cv = useRef<HTMLCanvasElement>(null);
+  const [view, setView] = useState<View>({ s: 40, ox: 80, oy: 600 });
+  const [draft, setDraft] = useState<V2[]>([]);
+  const [hover, setHover] = useState<{ w: V2; snap: boolean } | null>(null);
+  const drag = useRef<null | { kind: 'pan' | 'lum' | 'vertex' | 'rect'; sx: number; sy: number; v0: View; w0: V2; ids?: string[]; orig?: Map<string, V2>; room?: string; vi?: number; moved?: boolean }>(null);
+  const viewRef = useRef(view); viewRef.current = view;
+  const bgRef = useRef<{ key: string; cv: HTMLCanvasElement } | null>(null);
+
+  const floorId = ui.floorId;
+  const unders = p.underlays.filter((u) => u.floorId === floorId && u.visible);
+  const rooms = p.rooms.filter((r) => r.floorId === floorId);
+  const lums = p.lums.filter((l) => l.floorId === floorId);
+
+  // snap index
+  const snapRef = useRef<{ key: string; idx: SnapIndex } | null>(null);
+  const snapKey = unders.map((u) => u.id + u.hidden.length).join() + '|' + rooms.map((r) => r.id + r.poly.length + r.poly[0]?.[0]).join();
+  if (!snapRef.current || snapRef.current.key !== snapKey) {
+    const pts: number[] = [];
+    for (const u of unders) {
+      const hid = new Set(u.hidden.map((h) => u.layers.indexOf(h)));
+      for (let i = 0, k = 0; i < u.segs.length; i += 4, k++) if (!hid.has(u.layerOf[k])) pts.push(u.segs[i], u.segs[i + 1], u.segs[i + 2], u.segs[i + 3]);
+    }
+    rooms.forEach((r) => r.poly.forEach(([x, y]) => pts.push(x, y)));
+    snapRef.current = { key: snapKey, idx: new SnapIndex(pts) };
+  }
+
+  const toW = (sx: number, sy: number, v = viewRef.current): V2 => [(sx - v.ox) / v.s, (v.oy - sy) / v.s];
+  const toS = (x: number, y: number, v = viewRef.current): V2 => [x * v.s + v.ox, v.oy - y * v.s];
+
+  const fit = () => {
+    const el = cv.current; if (!el) return;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const u of unders) {
+      const xs: number[] = [], ys: number[] = [];
+      const step = Math.max(1, Math.floor(u.segs.length / 4 / 20000));
+      for (let i = 0; i < u.segs.length; i += 4 * step) { xs.push(u.segs[i]); ys.push(u.segs[i + 1]); }
+      xs.sort((a, b) => a - b); ys.sort((a, b) => a - b);
+      x0 = Math.min(x0, xs[Math.floor(xs.length * 0.01)]); x1 = Math.max(x1, xs[Math.floor(xs.length * 0.99)]);
+      y0 = Math.min(y0, ys[Math.floor(ys.length * 0.01)]); y1 = Math.max(y1, ys[Math.floor(ys.length * 0.99)]);
+    }
+    rooms.forEach((r) => { const b = bbox(r.poly); x0 = Math.min(x0, b.x0); y0 = Math.min(y0, b.y0); x1 = Math.max(x1, b.x1); y1 = Math.max(y1, b.y1); });
+    if (!Number.isFinite(x0)) { x0 = 0; y0 = 0; x1 = 12; y1 = 8; }
+    const W = el.clientWidth, H = el.clientHeight, m = 40;
+    const s = Math.min((W - 2 * m) / Math.max(1e-3, x1 - x0), (H - 2 * m) / Math.max(1e-3, y1 - y0));
+    setView({ s, ox: (W - (x1 - x0) * s) / 2 - x0 * s, oy: H - ((H - (y1 - y0) * s) / 2 - y0 * s) });
+  };
+  useEffect(() => { const f = () => fit(); window.addEventListener('lp-fit', f); return () => window.removeEventListener('lp-fit', f); });
+  useEffect(() => { fit(); }, [floorId]); // eslint-disable-line
+
+  // ---------- drawing
+  useEffect(() => {
+    const el = cv.current; if (!el) return;
+    const dpr = window.devicePixelRatio || 1, W = el.clientWidth, H = el.clientHeight;
+    if (el.width !== Math.round(W * dpr) || el.height !== Math.round(H * dpr)) { el.width = Math.round(W * dpr); el.height = Math.round(H * dpr); }
+    const g = el.getContext('2d')!;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const v = view;
+    const W2 = (fn: () => void) => { g.save(); g.setTransform(dpr * v.s, 0, 0, -dpr * v.s, dpr * v.ox, dpr * v.oy); fn(); g.restore(); };
+    // background (grid + CAD underlays) is cached: large plans are only redrawn when the view or the plan changes
+    const bgKey = [W, H, dpr, v.s, v.ox, v.oy, ...unders.map((u) => u.id + u.hidden.join('|') + u.opacity + u.segs.length + u.segs[0])].join(';');
+    if (!bgRef.current || bgRef.current.key !== bgKey) {
+      const bc = bgRef.current?.cv ?? document.createElement('canvas');
+      bc.width = el.width; bc.height = el.height;
+      const b = bc.getContext('2d')!;
+      b.setTransform(dpr, 0, 0, dpr, 0, 0);
+      b.fillStyle = '#fbfbf9'; b.fillRect(0, 0, W, H);
+      const step = [0.5, 1, 2, 5, 10, 20, 50].find((s) => s * v.s > 40) || 100;
+      const [gx0, gy1] = toW(0, 0, v), [gx1, gy0] = toW(W, H, v);
+      b.strokeStyle = '#ecece8'; b.lineWidth = 1; b.beginPath();
+      for (let x = Math.floor(gx0 / step) * step; x <= gx1; x += step) { const sx = x * v.s + v.ox; b.moveTo(sx, 0); b.lineTo(sx, H); }
+      for (let y = Math.floor(gy0 / step) * step; y <= gy1; y += step) { const sy = v.oy - y * v.s; b.moveTo(0, sy); b.lineTo(W, sy); }
+      b.stroke();
+      for (const u of unders) { b.save(); b.setTransform(dpr * v.s, 0, 0, -dpr * v.s, dpr * v.ox, dpr * v.oy); b.strokeStyle = `rgba(70,74,80,${u.opacity})`; b.lineWidth = 1 / v.s; b.stroke(underlayPath(u)); b.restore(); }
+      bgRef.current = { key: bgKey, cv: bc };
+    }
+    g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(bgRef.current.cv, 0, 0); g.restore();
+    // rooms
+    const sm = scaleMaxOf(p, floorId);
+    for (const r of rooms) {
+      const res = p.results[r.id];
+      W2(() => {
+        g.beginPath(); r.poly.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath();
+        if (res && ui.showColors) {
+          g.save(); g.clip();
+          g.imageSmoothingEnabled = true;
+          g.drawImage(resultImage(res, sm), res.disp.x0, res.disp.y0, res.disp.cols * res.disp.dx, res.disp.rows * res.disp.dx);
+          g.restore();
+        } else { g.fillStyle = 'rgba(138,74,29,0.07)'; g.fill(); }
+        const selR = ui.sel?.kind === 'room' && ui.sel.id === r.id;
+        g.strokeStyle = selR ? '#1b5ac2' : '#8a4a1d'; g.lineWidth = (selR ? 3 : 2) / v.s; g.stroke();
+      });
+      if (res && ui.showValues && ui.showColors) {
+        const sp = Math.min(...[res.grid.xs[1] - res.grid.xs[0], res.grid.ys[1] - res.grid.ys[0]].filter((x) => x > 0), 99) * v.s;
+        const st = sp >= 30 ? 1 : sp >= 15 ? 2 : sp >= 8 ? 4 : 0;
+        if (st) {
+          g.font = '11px Segoe UI, sans-serif'; g.textAlign = 'center'; g.lineWidth = 3; g.strokeStyle = 'rgba(255,255,255,.85)'; g.fillStyle = '#15171a';
+          for (let j = 0; j < res.grid.ys.length; j += st) for (let i = 0; i < res.grid.xs.length; i += st) {
+            const val = res.grid.vals[j * res.grid.xs.length + i]; if (val == null) continue;
+            const [sx, sy] = toS(res.grid.xs[i], res.grid.ys[j], v);
+            g.strokeText(fmt(val), sx, sy + 4); g.fillText(fmt(val), sx, sy + 4);
+          }
+        }
+      }
+    }
+    // luminaires
+    const multi = new Set(ui.multi);
+    for (const l of lums) {
+      const t = p.types.find((x) => x.id === l.typeId);
+      const L = Math.max(t?.L || 0.2, 0.12), Wd = Math.max(t?.W || 0.2, 0.12), round = t && t.L <= 0.3 && Math.abs(t.L - t.W) < 0.01;
+      const sel = (ui.sel?.kind === 'lum' && ui.sel.id === l.id) || multi.has(l.id);
+      W2(() => {
+        g.translate(l.x, l.y); g.rotate(l.rot * Math.PI / 180);
+        g.fillStyle = '#fffdf0'; g.strokeStyle = sel ? '#1b5ac2' : '#15171a'; g.lineWidth = (sel ? 3 : 1.4) / v.s;
+        g.beginPath();
+        if (round) g.arc(0, 0, L / 2, 0, Math.PI * 2); else g.rect(-L / 2, -Wd / 2, L, Wd);
+        g.fill(); g.stroke();
+        g.beginPath(); g.moveTo(0, 0); g.lineTo(L / 2, 0); g.lineWidth = 1 / v.s; g.stroke();
+      });
+    }
+    // room labels
+    g.textAlign = 'center';
+    for (const r of rooms) {
+      const [lx, ly] = labelPoint(r.poly), [sx, sy] = toS(lx, ly, v), res = p.results[r.id];
+      if (v.s * Math.sqrt(Math.abs(areaOf(r.poly))) < 60) continue;
+      const t1 = r.name, t2 = res ? `Ēm ${fmt(res.Em)} lx · U0 ${fmt(res.U0, 2)}` : `${fmt(Math.abs(areaOf(r.poly)), 1)} m²`;
+      g.font = '600 13px Segoe UI, sans-serif'; g.lineWidth = 4; g.strokeStyle = 'rgba(255,255,255,.9)'; g.fillStyle = '#15171a';
+      g.strokeText(t1, sx, sy - 6); g.fillText(t1, sx, sy - 6);
+      g.font = '12px Segoe UI, sans-serif'; g.strokeText(t2, sx, sy + 10); g.fillText(t2, sx, sy + 10);
+    }
+    // vertex handles of selected room
+    if (ui.sel?.kind === 'room') {
+      const r = rooms.find((x) => x.id === ui.sel!.id);
+      r?.poly.forEach(([x, y]) => { const [sx, sy] = toS(x, y, v); g.fillStyle = '#fff'; g.strokeStyle = '#1b5ac2'; g.lineWidth = 1.5; g.fillRect(sx - 4, sy - 4, 8, 8); g.strokeRect(sx - 4, sy - 4, 8, 8); });
+    }
+    // draft
+    if (draft.length || (ui.tool === 'rect' && drag.current?.kind === 'rect')) {
+      const pts = [...draft]; if (hover) pts.push(hover.w);
+      let poly = pts;
+      if (ui.tool === 'rect' && drag.current?.kind === 'rect' && hover) { const a = drag.current.w0, b = hover.w; poly = [a, [b[0], a[1]], b, [a[0], b[1]]]; }
+      g.strokeStyle = '#1b5ac2'; g.lineWidth = 2; g.setLineDash([6, 4]); g.beginPath();
+      poly.forEach(([x, y], i) => { const [sx, sy] = toS(x, y, v); if (i) g.lineTo(sx, sy); else g.moveTo(sx, sy); });
+      if (ui.tool === 'rect') g.closePath();
+      g.stroke(); g.setLineDash([]);
+      poly.forEach(([x, y]) => { const [sx, sy] = toS(x, y, v); g.fillStyle = '#1b5ac2'; g.fillRect(sx - 3, sy - 3, 6, 6); });
+      if (poly.length >= 2) {
+        const a = poly[poly.length - 2], b = poly[poly.length - 1], [mx, my] = toS((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, v);
+        const d = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        g.font = '12px Segoe UI'; g.fillStyle = '#1b5ac2'; g.fillText(`${fmt(d, 2)} m`, mx, my - 8);
+      }
+    }
+    if (hover) {
+      const [sx, sy] = toS(hover.w[0], hover.w[1], v);
+      if (hover.snap) { g.strokeStyle = '#c01628'; g.lineWidth = 2; g.strokeRect(sx - 6, sy - 6, 12, 12); }
+      if (ui.tool !== 'select') { g.strokeStyle = 'rgba(27,90,194,.45)'; g.lineWidth = 1; g.beginPath(); g.moveTo(sx, 0); g.lineTo(sx, H); g.moveTo(0, sy); g.lineTo(W, sy); g.stroke(); }
+    }
+    // scale bar
+    const sb = [0.5, 1, 2, 5, 10, 20, 50, 100].find((s) => s * v.s > 80) || 200;
+    g.fillStyle = '#15171a'; g.fillRect(16, H - 22, sb * v.s, 4); g.font = '12px Segoe UI'; g.textAlign = 'left'; g.fillText(`${sb} m`, 16, H - 28);
+  });
+
+  // ---------- events
+  const pick = (sx: number, sy: number, raw: V2, shift: boolean): { w: V2; snap: boolean } => {
+    const tol = 10 / viewRef.current.s;
+    const s = snapRef.current?.idx.near(raw[0], raw[1], tol);
+    let w: V2 = s ? [s[0], s[1]] : [Math.round(raw[0] * 100) / 100, Math.round(raw[1] * 100) / 100];
+    const last = draft[draft.length - 1] || (drag.current?.kind === 'rect' ? drag.current.w0 : null);
+    if (shift && last && !s) { const dx = Math.abs(w[0] - last[0]), dy = Math.abs(w[1] - last[1]); w = dx > dy ? [w[0], last[1]] : [last[0], w[1]]; }
+    void sx; void sy;
+    return { w, snap: !!s };
+  };
+
+  const hitLum = (w: V2) => {
+    for (let i = lums.length - 1; i >= 0; i--) {
+      const l = lums[i], t = p.types.find((x) => x.id === l.typeId);
+      const L = Math.max(t?.L || 0.2, 0.2) / 2 + 6 / view.s, Wd = Math.max(t?.W || 0.2, 0.2) / 2 + 6 / view.s;
+      const c = Math.cos(-l.rot * Math.PI / 180), s = Math.sin(-l.rot * Math.PI / 180), dx = w[0] - l.x, dy = w[1] - l.y;
+      const u = dx * c - dy * s, vv = dx * s + dy * c;
+      if (Math.abs(u) <= L && Math.abs(vv) <= Wd) return l;
+    }
+    return null;
+  };
+
+  const onDown = (e: React.MouseEvent) => {
+    const el = cv.current!; const r = el.getBoundingClientRect(); const sx = e.clientX - r.left, sy = e.clientY - r.top;
+    const raw = toW(sx, sy);
+    el.focus();
+    if (e.button === 1 || e.button === 2) { drag.current = { kind: 'pan', sx, sy, v0: view, w0: raw }; return; }
+    const tool = ui.tool;
+    if (tool === 'room' || tool === 'scale') {
+      const { w } = pick(sx, sy, raw, e.shiftKey);
+      if (tool === 'scale') {
+        const nd = [...draft, w];
+        if (nd.length === 2) { setDraft([]); onScale(nd[0], nd[1]); } else setDraft(nd);
+        return;
+      }
+      if (draft.length >= 3) {
+        const [fx, fy] = toS(draft[0][0], draft[0][1]);
+        if (Math.hypot(fx - sx, fy - sy) < 10) { createRoom(draft); setDraft([]); return; }
+      }
+      if (e.detail === 2 && draft.length >= 3) { createRoom(draft); setDraft([]); return; }
+      setDraft([...draft, w]);
+      return;
+    }
+    if (tool === 'rect') { const { w } = pick(sx, sy, raw, false); drag.current = { kind: 'rect', sx, sy, v0: view, w0: w }; return; }
+    if (tool === 'lum') { const { w } = pick(sx, sy, raw, false); placeLum(w[0], w[1]); return; }
+    // select tool
+    if (ui.sel?.kind === 'room') {
+      const rm = rooms.find((x) => x.id === ui.sel!.id);
+      const vi = rm?.poly.findIndex(([x, y]) => { const [a, b] = toS(x, y); return Math.hypot(a - sx, b - sy) < 8; }) ?? -1;
+      if (rm && vi >= 0) { store.edit((q) => q); drag.current = { kind: 'vertex', sx, sy, v0: view, w0: raw, room: rm.id, vi }; return; }
+    }
+    const l = hitLum(raw);
+    if (l) {
+      if (e.shiftKey) {
+        const m = new Set(ui.multi.length ? ui.multi : ui.sel?.kind === 'lum' ? [ui.sel.id] : []);
+        if (m.has(l.id)) m.delete(l.id); else m.add(l.id);
+        store.ui({ multi: [...m], sel: { kind: 'lum', id: l.id } });
+        return;
+      }
+      const ids = ui.multi.includes(l.id) ? ui.multi : [l.id];
+      if (!ui.multi.includes(l.id)) store.ui({ sel: { kind: 'lum', id: l.id }, multi: [] });
+      drag.current = { kind: 'lum', sx, sy, v0: view, w0: raw, ids, orig: new Map(lums.filter((x) => ids.includes(x.id)).map((x) => [x.id, [x.x, x.y] as V2])), moved: false };
+      return;
+    }
+    const rm = roomAt(p, floorId, raw[0], raw[1]);
+    store.ui({ sel: rm ? { kind: 'room', id: rm.id } : null, multi: [] });
+    drag.current = { kind: 'pan', sx, sy, v0: view, w0: raw };
+  };
+
+  const onMove = (e: React.MouseEvent) => {
+    const el = cv.current!; const r = el.getBoundingClientRect(); const sx = e.clientX - r.left, sy = e.clientY - r.top;
+    const raw = toW(sx, sy);
+    const d = drag.current;
+    if (d?.kind === 'pan') { setView({ ...d.v0, ox: d.v0.ox + sx - d.sx, oy: d.v0.oy + sy - d.sy }); return; }
+    if (d?.kind === 'lum' && d.orig) {
+      if (!d.moved && Math.hypot(sx - d.sx, sy - d.sy) < 4) return;
+      if (!d.moved) { store.edit((q) => q); d.moved = true; }
+      const s = snapRef.current?.idx.near(raw[0], raw[1], 8 / view.s);
+      let dx = raw[0] - d.w0[0], dy = raw[1] - d.w0[1];
+      if (s && d.ids!.length === 1) { const o = d.orig.get(d.ids![0])!; dx = s[0] - o[0]; dy = s[1] - o[1]; }
+      else { dx = Math.round(dx * 100) / 100; dy = Math.round(dy * 100) / 100; }
+      if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
+      updateLums(d.ids!, (l) => { const o = d.orig!.get(l.id)!; return { x: o[0] + dx, y: o[1] + dy }; }, false);
+      return;
+    }
+    if (d?.kind === 'vertex') {
+      const { w } = pick(sx, sy, raw, false);
+      store.set((q) => ({ ...q, rooms: q.rooms.map((rr) => (rr.id === d.room ? { ...rr, poly: rr.poly.map((pt, i) => (i === d.vi ? w : pt)) } : rr)), results: Object.fromEntries(Object.entries(q.results).filter(([k]) => k !== d.room)) }));
+      setHover({ w, snap: false });
+      return;
+    }
+    if (ui.tool !== 'select' || d?.kind === 'rect') setHover(pick(sx, sy, raw, e.shiftKey)); else if (hover) setHover(null);
+    store.ui({ status: `x ${fmt(raw[0], 2)} m   y ${fmt(raw[1], 2)} m` });
+  };
+
+  const onUp = (e: React.MouseEvent) => {
+    const d = drag.current; drag.current = null;
+    if (d?.kind === 'rect') {
+      const el = cv.current!; const r = el.getBoundingClientRect(); const raw = toW(e.clientX - r.left, e.clientY - r.top);
+      const { w } = pick(0, 0, raw, false), a = d.w0;
+      if (Math.abs(w[0] - a[0]) > 0.2 && Math.abs(w[1] - a[1]) > 0.2) createRoom([a, [w[0], a[1]], w, [a[0], w[1]]]);
+      setHover(null);
+    }
+  };
+
+  const onWheel = (e: React.WheelEvent) => {
+    const el = cv.current!; const r = el.getBoundingClientRect(); const sx = e.clientX - r.left, sy = e.clientY - r.top;
+    const f = Math.exp(-e.deltaY * 0.0015), s = Math.max(0.5, Math.min(5000, view.s * f)), k = s / view.s;
+    setView({ s, ox: sx - (sx - view.ox) * k, oy: sy - (sy - view.oy) * k });
+  };
+
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') { setDraft([]); setHover(null); store.ui({ tool: 'select', sel: null, multi: [] }); }
+    else if (e.key === 'Enter' && ui.tool === 'room' && draft.length >= 3) { createRoom(draft); setDraft([]); }
+    else if (e.key === 'Backspace' && draft.length) { setDraft(draft.slice(0, -1)); }
+    else if (e.key === 'Delete') deleteSelection();
+    else if ((e.key === 'r' || e.key === 'R') && (ui.multi.length || ui.sel?.kind === 'lum')) {
+      const ids = ui.multi.length ? ui.multi : [ui.sel!.id];
+      updateLums(ids, (l) => ({ rot: (l.rot + 90) % 360 }));
+    } else if (e.key.startsWith('Arrow') && (ui.multi.length || ui.sel?.kind === 'lum')) {
+      e.preventDefault();
+      const ids = ui.multi.length ? ui.multi : [ui.sel!.id], st = e.shiftKey ? 0.5 : 0.05;
+      const dx = e.key === 'ArrowLeft' ? -st : e.key === 'ArrowRight' ? st : 0, dy = e.key === 'ArrowDown' ? -st : e.key === 'ArrowUp' ? st : 0;
+      updateLums(ids, (l) => ({ x: l.x + dx, y: l.y + dy }));
+    }
+  };
+
+  useEffect(() => { if (ui.tool !== 'room' && ui.tool !== 'scale') setDraft([]); }, [ui.tool]);
+
+  return (
+    <div className="plan">
+      <canvas ref={cv} tabIndex={0} onMouseDown={onDown} onMouseMove={onMove} onMouseUp={onUp} onMouseLeave={() => { drag.current = null; setHover(null); }}
+        onWheel={onWheel} onKeyDown={onKey} onContextMenu={(e) => e.preventDefault()}
+        style={{ cursor: ui.tool === 'select' ? 'default' : 'crosshair' }} />
+      <div className="hint">{hint(ui.tool, draft.length)}</div>
+      <button className="fitbtn" onClick={fit} title="Ganzen Plan zeigen">Alles zeigen</button>
+    </div>
+  );
+}
+
+const areaOf = (q: V2[]) => { let s = 0; for (let i = 0, j = q.length - 1; i < q.length; j = i++) s += q[j][0] * q[i][1] - q[i][0] * q[j][1]; return s / 2; };
+
+function hint(tool: string, n: number) {
+  switch (tool) {
+    case 'room': return n < 3 ? 'Raum zeichnen: Ecken anklicken (fängt an Planlinien). Shift = rechtwinklig. Rücktaste = letzten Punkt löschen.' : 'Ersten Punkt anklicken, Doppelklick oder Enter schliesst den Raum. Esc bricht ab.';
+    case 'rect': return 'Rechteckraum: erste Ecke drücken, zur Gegenecke ziehen, loslassen.';
+    case 'lum': return 'Leuchte setzen: in den Raum klicken. Typ links in der Leuchtenliste wählen.';
+    case 'scale': return n === 0 ? 'Massstab: ersten Punkt einer bekannten Strecke anklicken.' : 'Zweiten Punkt anklicken, dann die echte Länge eingeben.';
+    default: return 'Auswahl: Raum oder Leuchte anklicken. Leuchten ziehen, Shift+Klick für Mehrfachauswahl, R dreht, Pfeiltasten schieben, Entf löscht. Ziehen auf leerer Fläche oder rechte Maustaste verschiebt die Ansicht, Mausrad zoomt.';
+  }
+}
+export { distToSeg, inside };
+export type { Room };

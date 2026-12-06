@@ -1,0 +1,297 @@
+import { useEffect, useState } from 'react';
+import { store, useStore, upd, dropResults } from '../store';
+import type { Floor, LumType, Room } from '../types';
+import { fmt, num, uid } from '../util';
+import { area, inside } from '../geometry';
+import { arrangeLums, calculate, deleteSelection, importLumFiles, suggestCount, updateLums, updateRoom } from '../actions';
+import { compile } from '../photometry';
+import Polar from './Polar';
+
+export function NumField({ label, value, onChange, unit, step = 'any', min, max, pct }: { label: string; value: number; onChange: (v: number) => void; unit?: string; step?: string; min?: number; max?: number; pct?: boolean }) {
+  const show = (v: number) => (Number.isFinite(v) ? String(+(pct ? v * 100 : v).toFixed(pct ? 1 : 4)) : '');
+  const [s, setS] = useState(show(value));
+  useEffect(() => setS(show(value)), [value]); // eslint-disable-line
+  const commit = () => {
+    let v = num(s);
+    if (!Number.isFinite(v)) { setS(show(value)); return; }
+    if (min != null) v = Math.max(min, v);
+    if (max != null) v = Math.min(max, v);
+    v = pct ? v / 100 : v;
+    if (Math.abs(v - value) > 1e-12) onChange(v); else setS(show(value));
+  };
+  return (
+    <label className="fld"><span>{label}</span>
+      <span className="uw"><input value={s} inputMode="decimal" step={step} onChange={(e) => setS(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') { commit(); (e.target as HTMLInputElement).blur(); } }} />{unit && <i>{unit}</i>}</span>
+    </label>
+  );
+}
+function TextField({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+  const [s, setS] = useState(value);
+  useEffect(() => setS(value), [value]);
+  return <label className="fld"><span>{label}</span><input value={s} onChange={(e) => setS(e.target.value)} onBlur={() => s !== value && onChange(s)} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} /></label>;
+}
+
+// ------------------------------------------------------------ Sidebar
+export function Sidebar({ onEditType }: { onEditType: (t: LumType | null) => void }) {
+  const { project: p, ui } = useStore();
+  const rooms = p.rooms.filter((r) => r.floorId === ui.floorId);
+  const unders = p.underlays.filter((u) => u.floorId === ui.floorId);
+  const sel = ui.sel;
+  const addFloor = () => {
+    const last = p.floors[p.floors.length - 1];
+    const f: Floor = { id: uid('f'), name: `${p.floors.length}. Obergeschoss`, elevation: (last?.elevation || 0) + (last?.height || 2.8) + 0.3, height: last?.height || 2.8 };
+    store.edit((q) => ({ ...q, floors: [...q.floors, f] }));
+    store.ui({ floorId: f.id, sel: { kind: 'floor', id: f.id } });
+  };
+  return (
+    <aside className="side">
+      <section>
+        <h3>Geschosse <button className="mini" onClick={addFloor} title="Geschoss hinzufügen">+</button></h3>
+        {p.floors.map((f) => (
+          <div key={f.id} className={'item' + (f.id === ui.floorId ? ' on' : '')} onClick={() => store.ui({ floorId: f.id, sel: { kind: 'floor', id: f.id } })}>
+            <b>{f.name}</b><small>{fmt(f.elevation, 2)} m</small>
+          </div>
+        ))}
+      </section>
+      <section>
+        <h3>Pläne</h3>
+        {!unders.length && <p className="muted">Noch kein Grundriss. „Plan importieren“ lädt DWG oder DXF.</p>}
+        {unders.map((u) => (
+          <div key={u.id} className={'item' + (sel?.kind === 'underlay' && sel.id === u.id ? ' sel' : '')} onClick={() => store.ui({ sel: { kind: 'underlay', id: u.id } })}>
+            <input type="checkbox" checked={u.visible} onClick={(e) => e.stopPropagation()} onChange={(e) => store.edit((q) => ({ ...q, underlays: upd(q.underlays, u.id, { visible: e.target.checked }) }))} />
+            <b>{u.name}</b>
+          </div>
+        ))}
+      </section>
+      <section>
+        <h3>Räume</h3>
+        {!rooms.length && <p className="muted">Mit „Raum zeichnen“ oder „Rechteck“ auf dem Plan anlegen.</p>}
+        {rooms.map((r) => {
+          const res = p.results[r.id];
+          return (
+            <div key={r.id} className={'item' + (sel?.kind === 'room' && sel.id === r.id ? ' sel' : '')} onClick={() => store.ui({ sel: { kind: 'room', id: r.id } })}>
+              <b>{r.name}</b>
+              <small className={res ? (res.Em >= r.targetEm && res.U0 >= r.targetU0 ? 'ok' : 'bad') : ''}>{res ? `${fmt(res.Em)} lx` : `${fmt(Math.abs(area(r.poly)), 1)} m²`}</small>
+            </div>
+          );
+        })}
+      </section>
+      <section className="grow">
+        <h3>Leuchten</h3>
+        <div className="row2"><button className="btn sm" onClick={importLumFiles}>LDT/IES laden</button><button className="btn sm" onClick={() => onEditType(null)}>Eingeben …</button></div>
+        {p.types.map((t) => {
+          const used = p.lums.filter((l) => l.typeId === t.id).length;
+          return (
+            <div key={t.id} className={'item type' + (sel?.kind === 'type' && sel.id === t.id ? ' sel' : '')} onClick={() => store.ui({ sel: { kind: 'type', id: t.id } })}>
+              <input type="radio" name="activeType" title="Aktiver Typ zum Setzen" checked={p.activeTypeId === t.id} onClick={(e) => e.stopPropagation()} onChange={() => store.edit((q) => ({ ...q, activeTypeId: t.id }))} />
+              <span><b>{t.name}</b><small>{fmt(t.flux)} lm, {fmt(t.watt, 1)} W{used ? `, ${used} gesetzt` : ''}</small></span>
+            </div>
+          );
+        })}
+      </section>
+    </aside>
+  );
+}
+
+// ------------------------------------------------------------ Properties
+export function Props({ onEditType, quality }: { onEditType: (t: LumType | null) => void; quality: number }) {
+  const { project: p, ui } = useStore();
+  const sel = ui.sel;
+  if (ui.multi.length > 1) return <MultiLum ids={ui.multi} />;
+  if (sel?.kind === 'room') { const r = p.rooms.find((x) => x.id === sel.id); if (r) return <RoomProps r={r} quality={quality} />; }
+  if (sel?.kind === 'lum') { const l = p.lums.find((x) => x.id === sel.id); if (l) return <MultiLum ids={[l.id]} />; }
+  if (sel?.kind === 'type') { const t = p.types.find((x) => x.id === sel.id); if (t) return <TypeProps t={t} onEdit={onEditType} />; }
+  if (sel?.kind === 'underlay') {
+    const u = p.underlays.find((x) => x.id === sel.id);
+    if (u) return (
+      <div className="props">
+        <h2>Plan</h2>
+        <TextField label="Name" value={u.name} onChange={(v) => store.edit((q) => ({ ...q, underlays: upd(q.underlays, u.id, { name: v }) }))} />
+        <label className="fld"><span>Deckkraft</span><input type="range" min={0.1} max={1} step={0.05} value={u.opacity} onChange={(e) => store.set((q) => ({ ...q, underlays: upd(q.underlays, u.id, { opacity: +e.target.value }) }))} /></label>
+        <h3>Layer ({u.layers.length})</h3>
+        <div className="row2"><button className="btn sm" onClick={() => store.edit((q) => ({ ...q, underlays: upd(q.underlays, u.id, { hidden: [] }) }))}>Alle ein</button><button className="btn sm" onClick={() => store.edit((q) => ({ ...q, underlays: upd(q.underlays, u.id, { hidden: [...u.layers] }) }))}>Alle aus</button></div>
+        <div className="layers">
+          {u.layers.map((l) => (
+            <label key={l} className="chk"><input type="checkbox" checked={!u.hidden.includes(l)} onChange={(e) => store.edit((q) => ({ ...q, underlays: upd(q.underlays, u.id, { hidden: e.target.checked ? u.hidden.filter((h) => h !== l) : [...u.hidden, l] }) }))} />{l}</label>
+          ))}
+        </div>
+        <button className="btn danger" onClick={deleteSelection}>Plan entfernen</button>
+      </div>
+    );
+  }
+  if (sel?.kind === 'floor') {
+    const f = p.floors.find((x) => x.id === sel.id);
+    if (f) return (
+      <div className="props">
+        <h2>Geschoss</h2>
+        <TextField label="Name" value={f.name} onChange={(v) => store.edit((q) => ({ ...q, floors: upd(q.floors, f.id, { name: v }) }))} />
+        <NumField label="Höhenlage (OK Boden)" unit="m" value={f.elevation} onChange={(v) => store.edit((q) => ({ ...q, floors: upd(q.floors, f.id, { elevation: v }) }))} />
+        <NumField label="Raumhöhe für neue Räume" unit="m" value={f.height} min={1.5} onChange={(v) => store.edit((q) => ({ ...q, floors: upd(q.floors, f.id, { height: v }) }))} />
+        {p.floors.length > 1 && <button className="btn danger" onClick={async () => {
+          const r = await window.lp.confirm({ message: `${f.name} mit allen Räumen, Leuchten und Plänen löschen?`, buttons: ['Löschen', 'Abbrechen'] });
+          if (r !== 0) return;
+          store.edit((q) => ({ ...q, floors: q.floors.filter((x) => x.id !== f.id), rooms: q.rooms.filter((x) => x.floorId !== f.id), lums: q.lums.filter((x) => x.floorId !== f.id), underlays: q.underlays.filter((x) => x.floorId !== f.id) }));
+          store.ui({ floorId: store.get().project.floors[0].id, sel: null });
+        }}>Geschoss löschen</button>}
+      </div>
+    );
+  }
+  return <ProjectProps quality={quality} />;
+}
+
+function ProjectProps({ quality }: { quality: number }) {
+  const { project: p, ui } = useStore();
+  const rooms = p.rooms.filter((r) => r.floorId === ui.floorId);
+  const done = rooms.filter((r) => p.results[r.id]);
+  return (
+    <div className="props">
+      <h2>Projekt</h2>
+      <TextField label="Projektname" value={p.name} onChange={(v) => store.edit((q) => ({ ...q, name: v }))} />
+      <p className="muted">{p.floors.length} Geschoss(e), {p.rooms.length} Räume, {p.lums.length} Leuchten, {p.types.length} Leuchtentypen.</p>
+      <h3>So gehst du vor</h3>
+      <ol className="steps">
+        <li>„Plan importieren“: DWG oder DXF laden, Einheit prüfen, unnötige Layer ausblenden.</li>
+        <li>Falls der Massstab nicht stimmt: „Massstab“ und eine bekannte Strecke anklicken.</li>
+        <li>Räume mit „Raum zeichnen“ (Ecken anklicken, rastet an Planlinien ein) oder „Rechteck“ anlegen.</li>
+        <li>Leuchtendaten laden (LDT/IES vom Hersteller) oder eingeben, dann im Raum „Leuchten anordnen“ oder einzeln setzen.</li>
+        <li>„Berechnen“ rechnet alle Räume des Geschosses mit Direkt- und Indirektlicht.</li>
+        <li>„Bericht (PDF)“ erstellt die Dokumentation.</li>
+      </ol>
+      {rooms.length > 0 && <button className="btn pri" onClick={() => calculate(rooms.map((r) => r.id), quality)}>Alle Räume dieses Geschosses berechnen</button>}
+      {done.length > 0 && <p className="muted">{done.length} von {rooms.length} Räumen berechnet.</p>}
+    </div>
+  );
+}
+
+function RoomProps({ r, quality }: { r: Room; quality: number }) {
+  const { project: p } = useStore();
+  const res = p.results[r.id];
+  const lums = p.lums.filter((l) => l.floorId === r.floorId && inside(r.poly, l.x, l.y));
+  const t = p.types.find((x) => x.id === p.activeTypeId) || p.types[0];
+  const [ar, setAr] = useState({ nx: 3, ny: 2, z: r.height - 0.05, rot: 0, replace: true });
+  useEffect(() => setAr((a) => ({ ...a, z: r.height - 0.05 })), [r.id, r.height]);
+  const A = Math.abs(area(r.poly));
+  const okE = res && res.Em >= r.targetEm, okU = res && res.U0 >= r.targetU0;
+  return (
+    <div className="props">
+      <h2>Raum</h2>
+      <TextField label="Bezeichnung" value={r.name} onChange={(v) => store.edit((q) => ({ ...q, rooms: upd(q.rooms, r.id, { name: v }) }))} />
+      <p className="muted">{fmt(A, 2)} m², {r.poly.length} Ecken, {lums.length} Leuchten</p>
+      <div className="g3">
+        <NumField label="Raumhöhe" unit="m" value={r.height} min={1.5} onChange={(v) => updateRoom(r.id, { height: v })} />
+        <NumField label="Nutzebene" unit="m" value={r.workplane} min={0} onChange={(v) => updateRoom(r.id, { workplane: v })} />
+        <NumField label="Randzone" unit="m" value={r.border} min={0} onChange={(v) => updateRoom(r.id, { border: v })} />
+      </div>
+      <div className="g3">
+        <NumField label="ρ Decke" unit="%" pct value={r.rc} min={0} max={95} onChange={(v) => updateRoom(r.id, { rc: v })} />
+        <NumField label="ρ Wände" unit="%" pct value={r.rw} min={0} max={95} onChange={(v) => updateRoom(r.id, { rw: v })} />
+        <NumField label="ρ Boden" unit="%" pct value={r.rf} min={0} max={95} onChange={(v) => updateRoom(r.id, { rf: v })} />
+      </div>
+      <div className="g3">
+        <NumField label="Wartungsfaktor" value={r.mf} min={0.1} max={1} onChange={(v) => updateRoom(r.id, { mf: v })} />
+        <NumField label="Ēm gefordert" unit="lx" value={r.targetEm} min={1} onChange={(v) => store.edit((q) => ({ ...q, rooms: upd(q.rooms, r.id, { targetEm: v }) }))} />
+        <NumField label="U0 gefordert" value={r.targetU0} min={0} max={1} onChange={(v) => store.edit((q) => ({ ...q, rooms: upd(q.rooms, r.id, { targetU0: v }) }))} />
+      </div>
+
+      <h3>Leuchten anordnen</h3>
+      <label className="fld"><span>Typ</span>
+        <select value={t?.id || ''} onChange={(e) => store.edit((q) => ({ ...q, activeTypeId: e.target.value }))}>{p.types.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+      </label>
+      <div className="g3">
+        <NumField label="Anzahl x" value={ar.nx} min={1} max={60} onChange={(v) => setAr({ ...ar, nx: Math.round(v) })} />
+        <NumField label="Anzahl y" value={ar.ny} min={1} max={60} onChange={(v) => setAr({ ...ar, ny: Math.round(v) })} />
+        <NumField label="Lichtpunkthöhe" unit="m" value={ar.z} min={0.3} onChange={(v) => setAr({ ...ar, z: v })} />
+      </div>
+      <div className="g3">
+        <label className="fld"><span>Drehung</span><select value={ar.rot} onChange={(e) => setAr({ ...ar, rot: +e.target.value })}><option value={0}>0°</option><option value={90}>90°</option></select></label>
+        <label className="chk" style={{ gridColumn: 'span 2' }}><input type="checkbox" checked={ar.replace} onChange={(e) => setAr({ ...ar, replace: e.target.checked })} />vorhandene ersetzen</label>
+      </div>
+      <div className="row2">
+        <button className="btn sm" disabled={!t} onClick={() => { const s = suggestCount(p, r, t!); setAr({ ...ar, nx: s.nx, ny: s.ny }); store.ui({ status: `Vorschlag nach Wirkungsgradverfahren: ${s.n} Leuchten` }); }}>Anzahl vorschlagen</button>
+        <button className="btn sm pri" disabled={!t} onClick={() => arrangeLums(r.id, t!.id, ar.nx, ar.ny, ar.z, ar.rot, ar.replace)}>Anordnen</button>
+      </div>
+
+      <h3>Berechnung</h3>
+      <button className="btn pri wide" disabled={!lums.length} onClick={() => calculate([r.id], quality)}>{res ? 'Neu berechnen' : 'Raum berechnen'}</button>
+      {!res && <p className="muted">{lums.length ? 'Noch nicht berechnet oder nach einer Änderung verworfen.' : 'Noch keine Leuchten im Raum.'}</p>}
+      {res && (
+        <>
+          <div className="kpi">
+            <div><span>Ēm</span><b className={okE ? 'ok' : 'bad'}>{fmt(res.Em)} lx</b></div>
+            <div><span>Emin</span><b>{fmt(res.Emin)} lx</b></div>
+            <div><span>Emax</span><b>{fmt(res.Emax)} lx</b></div>
+            <div><span>U0</span><b className={okU ? 'ok' : 'bad'}>{fmt(res.U0, 2)}</b></div>
+            <div><span>Emin/Emax</span><b>{fmt(res.Ud, 2)}</b></div>
+            <div><span>Leistung</span><b>{fmt(res.power)} W</b></div>
+            <div><span>W/m²</span><b>{fmt(res.power / res.area, 2)}</b></div>
+            <div><span>W/m²/100 lx</span><b>{fmt(res.power / res.area / (res.Em / 100), 2)}</b></div>
+          </div>
+          <p className={'verdict ' + (okE && okU ? 'ok' : 'bad')}>{okE && okU ? `Erfüllt: Ēm ≥ ${fmt(r.targetEm)} lx, U0 ≥ ${fmt(r.targetU0, 2)}` : !okE ? `Ēm unter ${fmt(r.targetEm)} lx` : `U0 unter ${fmt(r.targetU0, 2)}`}</p>
+          <table className="tbl"><thead><tr><th>Fläche</th><th>ρ</th><th>Ē</th><th>Emin</th><th>Emax</th><th>L̄</th></tr></thead>
+            <tbody>{res.surfaces.map((s) => <tr key={s.name}><td>{s.name}</td><td>{fmt(s.rho * 100)} %</td><td>{fmt(s.E)}</td><td>{fmt(s.Emin)}</td><td>{fmt(s.Emax)}</td><td>{fmt(s.L, 1)}</td></tr>)}</tbody></table>
+          <p className="muted">Raster {res.grid.xs.length} × {res.grid.ys.length} (p = {fmt(res.p, 2)} m), Direktanteil {fmt(res.dirShare * 100)} %, Lichtstrombilanz {fmt(res.balance * 100, 1)} %, {res.patches} Flächenelemente, {fmt(res.seconds, 1)} s.</p>
+        </>
+      )}
+      <button className="btn danger" onClick={deleteSelection}>Raum löschen</button>
+    </div>
+  );
+}
+
+function MultiLum({ ids }: { ids: string[] }) {
+  const { project: p } = useStore();
+  const ls = p.lums.filter((l) => ids.includes(l.id));
+  if (!ls.length) return null;
+  const l = ls[0], one = ls.length === 1;
+  return (
+    <div className="props">
+      <h2>{one ? 'Leuchte' : `${ls.length} Leuchten`}</h2>
+      <label className="fld"><span>Typ</span>
+        <select value={ls.every((x) => x.typeId === l.typeId) ? l.typeId : ''} onChange={(e) => updateLums(ids, { typeId: e.target.value })}>
+          {!ls.every((x) => x.typeId === l.typeId) && <option value="">gemischt</option>}
+          {p.types.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+        </select>
+      </label>
+      {one && <div className="g3"><NumField label="x" unit="m" value={l.x} onChange={(v) => updateLums(ids, { x: v })} /><NumField label="y" unit="m" value={l.y} onChange={(v) => updateLums(ids, { y: v })} /><span /></div>}
+      <div className="g3">
+        <NumField label="Lichtpunkthöhe" unit="m" value={l.z} min={0.1} onChange={(v) => updateLums(ids, { z: v })} />
+        <NumField label="Drehung" unit="°" value={l.rot} onChange={(v) => updateLums(ids, { rot: ((v % 360) + 360) % 360 })} />
+        <span />
+      </div>
+      <p className="muted">R dreht um 90°, Pfeiltasten schieben 5 cm (mit Shift 50 cm), Entf löscht.</p>
+      <button className="btn danger" onClick={deleteSelection}>Löschen</button>
+    </div>
+  );
+}
+
+function TypeProps({ t, onEdit }: { t: LumType; onEdit: (t: LumType | null) => void }) {
+  const { project: p } = useStore();
+  const c = compile(t.phot);
+  const used = p.lums.filter((l) => l.typeId === t.id).length;
+  return (
+    <div className="props">
+      <h2>Leuchtentyp</h2>
+      <TextField label="Bezeichnung" value={t.name} onChange={(v) => store.edit((q) => ({ ...q, types: upd(q.types, t.id, { name: v }) }))} />
+      <TextField label="Hersteller" value={t.maker} onChange={(v) => store.edit((q) => ({ ...q, types: upd(q.types, t.id, { maker: v }) }))} />
+      <div className="g3">
+        <NumField label="Leistung" unit="W" value={t.watt} min={0} onChange={(v) => store.edit((q) => ({ ...q, types: upd(q.types, t.id, { watt: v }) }))} />
+        <NumField label="Länge" unit="m" value={t.L} min={0} onChange={(v) => store.edit((q) => dropResults({ ...q, types: upd(q.types, t.id, { L: v }) }, roomsUsing(q, t.id)))} />
+        <NumField label="Breite" unit="m" value={t.W} min={0} onChange={(v) => store.edit((q) => dropResults({ ...q, types: upd(q.types, t.id, { W: v }) }, roomsUsing(q, t.id)))} />
+      </div>
+      <div className="kpi">
+        <div><span>Lichtstrom (integriert)</span><b>{fmt(c.flux)} lm</b></div>
+        <div><span>Angabe</span><b>{fmt(t.flux)} lm</b></div>
+        <div><span>Nach unten</span><b>{fmt(c.down * 100)} %</b></div>
+        <div><span>Lichtausbeute</span><b>{t.watt ? fmt(c.flux / t.watt) + ' lm/W' : '–'}</b></div>
+      </div>
+      <Polar phot={t.phot} />
+      <p className="muted">C0–C180 braun, C90–C270 blau gestrichelt. Quelle: {t.source === 'ldt' ? 'EULUMDAT' : t.source === 'ies' ? 'IES LM-63' : t.source === 'manual' ? 'Eingabe' : 'generisch (Beispiel)'}{t.fileName ? `, ${t.fileName}` : ''}. Symmetrie: {t.phot.sym}, {t.phot.cs.length} C-Ebenen, {t.phot.gs.length} Winkel.</p>
+      <div className="row2">
+        {(t.source === 'manual' || t.source === 'generic') && <button className="btn sm" onClick={() => onEdit(t)}>Lichtverteilung bearbeiten</button>}
+        <button className="btn sm" onClick={() => store.edit((q) => ({ ...q, activeTypeId: t.id }))}>Zum Setzen wählen</button>
+      </div>
+      <button className="btn danger" disabled={used > 0} title={used ? 'Wird noch verwendet' : ''} onClick={() => { store.edit((q) => ({ ...q, types: q.types.filter((x) => x.id !== t.id), activeTypeId: q.activeTypeId === t.id ? q.types.find((x) => x.id !== t.id)?.id ?? null : q.activeTypeId })); store.ui({ sel: null }); }}>{used ? `Typ wird ${used}× verwendet` : 'Typ löschen'}</button>
+    </div>
+  );
+}
+
+const roomsUsing = (q: ReturnType<typeof store.get>['project'], tid: string) => q.rooms.filter((r) => q.lums.some((l) => l.typeId === tid && l.floorId === r.floorId && inside(r.poly, l.x, l.y))).map((r) => r.id);

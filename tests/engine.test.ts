@@ -1,0 +1,76 @@
+import { calcRoom } from '../src/calc/engine';
+import { manualPhot, parseLDT, compile } from '../src/photometry';
+import type { LumType, Room } from '../src/types';
+
+let fails = 0;
+const check = (name: string, got: number, want: number, tolPct: number) => {
+  const dev = Math.abs(got - want) / Math.abs(want) * 100;
+  const ok = dev <= tolPct;
+  if (!ok) fails++;
+  console.log(`${ok ? 'OK  ' : 'FAIL'} ${name}: ${got.toFixed(3)} (Soll ${want.toFixed(3)}, Abw. ${dev.toFixed(2)} %, Toleranz ${tolPct} %)`);
+};
+const room = (poly: [number, number][], o: Partial<Room> = {}): Room => ({ id: 'r', floorId: 'f', name: 'T', poly, height: 3, workplane: 0.8, border: 0.5, rc: 0, rw: 0, rf: 0, mf: 1, targetEm: 500, targetU0: 0.6, ...o });
+const type = (id: string, flux: number, mode: 'lambert' | 'deep', L = 0, W = 0): LumType => ({ id, name: id, maker: '', flux, watt: 20, L, W, phot: manualPhot({ mode, n: 3 }, flux), source: 'manual' });
+
+// 1) point source, no reflections: E = I0 / h^2 under the luminaire, I0 = Phi (n+1) / (2 pi)
+{
+  const t = type('d', 2000, 'deep');
+  const res = calcRoom({ room: room([[0, 0], [8, 0], [8, 6], [0, 6]]), lums: [{ x: 4, y: 3, z: 2.95, rot: 0, typeId: 'd' }], types: [t], quality: 1 });
+  const gx = res.grid.xs, gy = res.grid.ys;
+  const i = gx.findIndex((x) => Math.abs(x - 4) < 1e-6), j = gy.findIndex((y) => Math.abs(y - 3) < 1e-6);
+  const h = 2.95 - 0.8, I0 = 2000 * 4 / (2 * Math.PI);
+  check('Direktlicht unter der Leuchte', res.grid.vals[j * gx.length + i]!, I0 / h / h, 0.2);
+  const dx = gx[i + 1] - 4, r = Math.hypot(dx, h);
+  check('Direktlicht schräg (cos^3 · cos / r²)', res.grid.vals[j * gx.length + i + 1]!, I0 * Math.pow(h / r, 4) / r / r, 0.3);
+  check('Lichtstrombilanz direkt', res.balance, 1, 0.5);
+}
+
+// 2) energy conservation: uniform reflectance rho in a closed room -> mean irradiance = Phi / ((1 - rho) A)
+for (const poly of [[[0, 0], [8, 0], [8, 6], [0, 6]], [[0, 0], [8, 0], [8, 3], [4, 3], [4, 7], [0, 7]]] as [number, number][][]) {
+  const t = type('p', 3600, 'lambert', 0.6, 0.6);
+  const rho = 0.5;
+  const lums = poly.length === 4 ? [[2, 1.5], [6, 1.5], [2, 4.5], [6, 4.5]] : [[2, 1.5], [6, 1.5], [2, 5]];
+  const res = calcRoom({ room: room(poly, { rc: rho, rw: rho, rf: rho }), lums: lums.map(([x, y]) => ({ x, y, z: 2.95, rot: 0, typeId: 'p' })), types: [t], quality: 1 });
+  let EA = 0, A = 0;
+  res.patchOut!.forEach((q) => { const a = Math.hypot(...cross(q.du, q.dv)); A += a; EA += q.L * Math.PI / rho * a; });
+  check(`Energieerhaltung ${poly.length === 4 ? 'Rechteck' : 'L-Raum'}`, EA / A, lums.length * 3600 / ((1 - rho) * A), 1.5);
+}
+
+// 3) occlusion in an L-shaped room: a point behind the inner corner gets no direct light
+{
+  const t = type('d', 2000, 'deep');
+  const L: [number, number][] = [[0, 0], [10, 0], [10, 3], [3, 3], [3, 10], [0, 10]];
+  const res = calcRoom({ room: room(L, { border: 0 }), lums: [{ x: 9, y: 1.5, z: 2.95, rot: 0, typeId: 'd' }], types: [t], quality: 1 });
+  const gx = res.grid.xs, gy = res.grid.ys;
+  let hidden = 0, maxHidden = 0;
+  for (let j = 0; j < gy.length; j++) for (let i = 0; i < gx.length; i++) {
+    const v = res.grid.vals[j * gx.length + i];
+    if (v == null) continue;
+    if (gy[j] > 6 && gx[i] < 2) { hidden++; maxHidden = Math.max(maxHidden, v); }
+  }
+  console.log(`${maxHidden === 0 && hidden > 0 ? 'OK  ' : 'FAIL'} Abschattung im L-Raum: ${hidden} Punkte hinter der Ecke, max ${maxHidden.toFixed(3)} lx (Soll 0 ohne Reflexion)`);
+  if (!(maxHidden === 0 && hidden > 0)) fails++;
+}
+
+// 4) EULUMDAT parser: lambertian 3000 lm
+{
+  const g = Array.from({ length: 19 }, (_, i) => i * 5);
+  const ldt = ['Test', '1', '1', '1', '0', '19', '5', 'R', 'Lambert 3000', '1', 't.ldt', 'd', '600', '600', '50', '600', '600', '0', '0', '0', '0', '100', '100', '1', '0', '1', '1', 'LED', '3000', '4000', '80', '30', ...Array(10).fill('0.5'), '0', ...g.map(String), ...g.map((x) => (1000 / Math.PI * Math.cos(x * Math.PI / 180)).toFixed(3))].join('\n');
+  const t = parseLDT(ldt);
+  check('LDT Lichtstrom integriert', compile(t.phot).flux, 3000, 0.3);
+  check('LDT Leistung', t.watt, 30, 0.01);
+}
+
+// 5) sample office, reflections on, compare with the validated single-file prototype (Em 596 lx)
+{
+  const t = type('p', 3600, 'lambert', 0.6, 0.6);
+  const lums = [];
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) lums.push({ x: (i + 0.5) * 2, y: (j + 0.5) * 2, z: 2.95, rot: 0, typeId: 'p' });
+  const res = calcRoom({ room: room([[0, 0], [8, 0], [8, 6], [0, 6]], { rc: 0.7, rw: 0.5, rf: 0.2, mf: 0.8 }), lums, types: [t], quality: 1 });
+  check('Büro 8 × 6 m, 12 Panels, Ēm', res.Em, 596, 2);
+  console.log(`     Emin ${res.Emin.toFixed(0)}, Emax ${res.Emax.toFixed(0)}, U0 ${res.U0.toFixed(2)}, ${res.patches} Patches, ${res.seconds.toFixed(2)} s`);
+}
+
+function cross(a: number[], b: number[]): [number, number, number] { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
+console.log(fails ? `\n${fails} Test(s) fehlgeschlagen` : '\nAlle Tests bestanden');
+if (fails) process.exit(1);
