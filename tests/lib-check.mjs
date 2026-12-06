@@ -1,7 +1,7 @@
 // Library check in the installed app: read a ZIP with an LDT and an IES file, parse, add to the library, store, clean up.
 import { spawn } from 'node:child_process';
 const [exe, zip] = process.argv.slice(2);
-const app = spawn(exe, ['--remote-debugging-port=9335'], { stdio: 'ignore' });
+const app = spawn(exe, ['--lp-test', '--remote-debugging-port=9335'], { stdio: 'ignore' });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let target;
 for (let i = 0; i < 40 && !target; i++) { await sleep(500); try { target = (await (await fetch('http://127.0.0.1:9335/json')).json()).find((t) => t.type === 'page'); } catch {} }

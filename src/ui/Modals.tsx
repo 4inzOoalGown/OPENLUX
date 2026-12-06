@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import type { CadData } from '../cad/import';
 import { UNIT_FACTOR, UNIT_NAMES, guessUnits } from '../cad/import';
 import { addFromLibrary, addUnderlay, importLumToLibrary, saveType } from '../actions';
-import { MAKER_LINKS, removeFromLibrary, useLibrary, type LibEntry } from '../library';
+import { MAKER_LINKS, builtinLibrary, removeFromLibrary, useLibrary, type LibEntry } from '../library';
 import { store, useStore, dropResults } from '../store';
 import type { LumType, ManualSpec, V2 } from '../types';
 import { fmt, num, uid } from '../util';
@@ -163,17 +163,18 @@ export function LumEditor({ type, onClose }: { type: LumType | null; onClose: ()
 
 // ------------------------------------------------------------ luminaire library
 export function LibraryDialog({ onClose }: { onClose: () => void }) {
-  const lib = useLibrary();
+  const own = useLibrary();
+  const lib = useMemo(() => [...own, ...builtinLibrary()], [own]);
   const [q, setQ] = useState('');
   const [maker, setMaker] = useState('');
   const [sel, setSel] = useState<LibEntry | null>(null);
-  const [links, setLinks] = useState(lib.length === 0);
+  const [links, setLinks] = useState(own.length === 0);
   const makers = useMemo(() => [...new Set(lib.map((t) => t.maker || 'ohne Hersteller'))].sort((a, b) => a.localeCompare(b, 'de')), [lib]);
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   const list = lib.filter((t) => (!maker || (t.maker || 'ohne Hersteller') === maker) && words.every((w) => `${t.maker} ${t.name} ${t.fileName ?? ''} ${Math.round(t.flux)} ${Math.round(t.watt)}`.toLowerCase().includes(w)));
   const shown = list.slice(0, 400);
   return (
-    <Modal title={`Leuchtenbibliothek (${lib.length})`} onClose={onClose} wide>
+    <Modal title={`Leuchtenbibliothek (${own.length} eigene, ${lib.length - own.length} generische)`} onClose={onClose} wide>
       <p className="muted">Die Bibliothek bleibt auf diesem PC und steht in jedem Projekt zur Verfügung. Leuchten, die du ins Projekt lädst, landen automatisch auch hier.</p>
       <div className="row2">
         <button className="btn sm" onClick={() => importLumToLibrary(false)}>Dateien hinzufügen (LDT, IES, ZIP)</button>
@@ -205,11 +206,12 @@ export function LibraryDialog({ onClose }: { onClose: () => void }) {
             <>
               <h3>{sel.name}</h3>
               <p className="muted">{sel.maker || 'ohne Hersteller'}{sel.fileName ? `, ${sel.fileName}` : ''}</p>
+              {sel.id.startsWith('gen-') && <p className="muted">Generische Leuchte mit typischen Datenblattwerten, kein echtes Produkt. Für die verbindliche Planung die LDT-Datei des Herstellers verwenden.</p>}
               <Polar phot={sel.phot} />
               <p className="muted">{fmt(sel.flux)} lm, {fmt(sel.watt, 1)} W, Leuchtfläche {fmt(sel.L * 1000)} × {fmt(sel.W * 1000)} mm</p>
               <div className="row2">
                 <button className="btn sm pri" onClick={() => addFromLibrary(sel)}>Ins Projekt übernehmen</button>
-                <button className="btn sm" onClick={() => { void removeFromLibrary([sel.id]); setSel(null); }}>Aus Bibliothek entfernen</button>
+                {!sel.id.startsWith('gen-') && <button className="btn sm" onClick={() => { void removeFromLibrary([sel.id]); setSel(null); }}>Aus Bibliothek entfernen</button>}
               </div>
             </>
           ) : <p className="muted">Leuchte anklicken für Lichtverteilung und Daten. Doppelklick übernimmt sie direkt ins Projekt.</p>}

@@ -306,23 +306,46 @@ export function setStandardObservers(roomId: string) {
 }
 
 // ------------- furniture
-export const FURN: Record<string, { name: string; w: number; d: number; z0: number; z1: number; rho: number; task: boolean }> = {
-  desk160: { name: 'Schreibtisch 160 × 80', w: 1.6, d: 0.8, z0: 0.72, z1: 0.75, rho: 0.5, task: true },
-  desk140: { name: 'Schreibtisch 140 × 70', w: 1.4, d: 0.7, z0: 0.72, z1: 0.75, rho: 0.5, task: true },
-  meet: { name: 'Besprechungstisch 240 × 100', w: 2.4, d: 1.0, z0: 0.72, z1: 0.75, rho: 0.5, task: true },
-  work: { name: 'Werkbank 200 × 75', w: 2.0, d: 0.75, z0: 0.0, z1: 0.9, rho: 0.4, task: true },
-  cab: { name: 'Schrank 80 × 42, 200 hoch', w: 0.8, d: 0.42, z0: 0, z1: 2.0, rho: 0.6, task: false },
-  cabLow: { name: 'Sideboard 160 × 45, 75 hoch', w: 1.6, d: 0.45, z0: 0, z1: 0.75, rho: 0.6, task: false },
-  shelf: { name: 'Regal 90 × 35, 200 hoch', w: 0.9, d: 0.35, z0: 0, z1: 2.0, rho: 0.4, task: false },
-  wall: { name: 'Stellwand 160, 150 hoch', w: 1.6, d: 0.05, z0: 0, z1: 1.5, rho: 0.5, task: false },
-  chair: { name: 'Stuhl (Sitzfläche)', w: 0.5, d: 0.5, z0: 0.42, z1: 0.47, rho: 0.3, task: false },
-  block: { name: 'Quader 100 × 100 × 100', w: 1, d: 1, z0: 0, z1: 1, rho: 0.5, task: false },
+export type FurnPreset = { name: string; cat: string; w: number; d: number; z0: number; z1: number; rho: number; task: boolean };
+/** furniture presets with common standard sizes (m); tables are thin tops, cabinets solid blocks */
+export const FURN: Record<string, FurnPreset> = {
+  desk160: { cat: 'Büro', name: 'Schreibtisch 160 × 80', w: 1.6, d: 0.8, z0: 0.72, z1: 0.75, rho: 0.5, task: true },
+  desk140: { cat: 'Büro', name: 'Schreibtisch 140 × 70', w: 1.4, d: 0.7, z0: 0.72, z1: 0.75, rho: 0.5, task: true },
+  desk180: { cat: 'Büro', name: 'Schreibtisch 180 × 90', w: 1.8, d: 0.9, z0: 0.72, z1: 0.75, rho: 0.5, task: true },
+  meet: { cat: 'Büro', name: 'Besprechungstisch 240 × 100', w: 2.4, d: 1.0, z0: 0.72, z1: 0.75, rho: 0.5, task: true },
+  conf: { cat: 'Büro', name: 'Konferenztisch 360 × 120', w: 3.6, d: 1.2, z0: 0.72, z1: 0.75, rho: 0.5, task: true },
+  roll: { cat: 'Büro', name: 'Rollcontainer', w: 0.43, d: 0.6, z0: 0, z1: 0.6, rho: 0.5, task: false },
+  cab: { cat: 'Büro', name: 'Aktenschrank hoch', w: 0.8, d: 0.42, z0: 0, z1: 2.0, rho: 0.6, task: false },
+  cabMid: { cat: 'Büro', name: 'Aktenschrank halbhoch', w: 0.8, d: 0.42, z0: 0, z1: 1.1, rho: 0.6, task: false },
+  cabLow: { cat: 'Büro', name: 'Sideboard', w: 1.6, d: 0.45, z0: 0, z1: 0.75, rho: 0.6, task: false },
+  shelf: { cat: 'Büro', name: 'Regal', w: 0.9, d: 0.35, z0: 0, z1: 2.0, rho: 0.4, task: false },
+  wall: { cat: 'Büro', name: 'Stellwand', w: 1.6, d: 0.05, z0: 0, z1: 1.5, rho: 0.5, task: false },
+  chair: { cat: 'Büro', name: 'Bürostuhl (Sitzfläche)', w: 0.5, d: 0.5, z0: 0.42, z1: 0.47, rho: 0.2, task: false },
+  pupil: { cat: 'Schule', name: 'Schülertisch 130 × 55', w: 1.3, d: 0.55, z0: 0.71, z1: 0.74, rho: 0.5, task: true },
+  teacher: { cat: 'Schule', name: 'Lehrerpult', w: 1.4, d: 0.7, z0: 0.72, z1: 0.75, rho: 0.5, task: true },
+  board: { cat: 'Schule', name: 'Wandtafel', w: 4.0, d: 0.05, z0: 0.8, z1: 2.0, rho: 0.15, task: false },
+  kitchen: { cat: 'Küche und Aufenthalt', name: 'Küchenzeile', w: 3.0, d: 0.6, z0: 0, z1: 0.9, rho: 0.6, task: true },
+  upper: { cat: 'Küche und Aufenthalt', name: 'Oberschränke', w: 3.0, d: 0.35, z0: 1.45, z1: 2.15, rho: 0.6, task: false },
+  fridge: { cat: 'Küche und Aufenthalt', name: 'Kühlschrank', w: 0.6, d: 0.65, z0: 0, z1: 1.85, rho: 0.7, task: false },
+  dining: { cat: 'Küche und Aufenthalt', name: 'Esstisch 180 × 90', w: 1.8, d: 0.9, z0: 0.72, z1: 0.75, rho: 0.4, task: true },
+  sofa: { cat: 'Küche und Aufenthalt', name: 'Sofa', w: 2.2, d: 0.9, z0: 0, z1: 0.85, rho: 0.3, task: false },
+  work: { cat: 'Werkstatt und Labor', name: 'Werkbank', w: 2.0, d: 0.75, z0: 0, z1: 0.9, rho: 0.4, task: true },
+  lab: { cat: 'Werkstatt und Labor', name: 'Labortisch', w: 3.0, d: 0.9, z0: 0, z1: 0.9, rho: 0.6, task: true },
+  machine: { cat: 'Werkstatt und Labor', name: 'Maschine', w: 1.2, d: 0.8, z0: 0, z1: 1.5, rho: 0.4, task: false },
+  rack: { cat: 'Werkstatt und Labor', name: 'Schwerlastregal', w: 2.7, d: 1.1, z0: 0, z1: 3.0, rho: 0.4, task: false },
+  reception: { cat: 'Empfang und Verkauf', name: 'Empfangstheke', w: 2.5, d: 0.8, z0: 0, z1: 1.1, rho: 0.5, task: true },
+  counter: { cat: 'Empfang und Verkauf', name: 'Verkaufstheke', w: 2.0, d: 0.6, z0: 0, z1: 0.95, rho: 0.5, task: true },
+  gondola: { cat: 'Empfang und Verkauf', name: 'Verkaufsregal (Gondel)', w: 1.33, d: 1.0, z0: 0, z1: 1.6, rho: 0.6, task: false },
+  wardrobe: { cat: 'Sonstiges', name: 'Garderobe', w: 1.0, d: 0.4, z0: 0, z1: 1.8, rho: 0.5, task: false },
+  bed: { cat: 'Sonstiges', name: 'Bett 200 × 90', w: 0.9, d: 2.0, z0: 0, z1: 0.45, rho: 0.6, task: false },
+  block: { cat: 'Sonstiges', name: 'Quader (frei)', w: 1, d: 1, z0: 0, z1: 1, rho: 0.5, task: false },
 };
+export const furnPreset = (kind: string): FurnPreset => ({ ...(FURN[kind] || FURN.desk160), ...(U().furnOver[kind] || {}) });
 
 const furnRooms = (p: Project, fs: Furniture[]) => [...new Set(fs.map((f) => roomAt(p, f.floorId, f.x, f.y)?.id).filter(Boolean) as string[])];
 
 export function addFurniture(x: number, y: number) {
-  const kind = U().furnKind, t = FURN[kind] || FURN.desk160, f0 = U().floorId;
+  const kind = U().furnKind, t = furnPreset(kind), f0 = U().floorId;
   const f: Furniture = { id: uid('m'), floorId: f0, kind, name: t.name, x, y, w: t.w, d: t.d, z0: t.z0, z1: t.z1, rot: 0, rho: t.rho, task: t.task };
   store.edit((p) => dropResults({ ...p, furniture: [...p.furniture, f] }, furnRooms(p, [f])));
   store.ui({ sel: { kind: 'furn', id: f.id }, status: `${t.name} gesetzt` });
@@ -409,4 +432,84 @@ export function setOrigin(x: number, y: number) {
   });
   store.ui({ tool: 'select', status: 'Nullpunkt gesetzt: dieser Punkt ist jetzt 0 / 0' });
   window.dispatchEvent(new Event('lp-fit'));
+}
+
+/**
+ * Wall taken over from the CAD plan: the user clicks between the two lines of a drawn wall.
+ * The two nearest parallel lines on either side give the faces; the wall gets their distance as thickness,
+ * runs along their common length and is joined to neighbouring walls at the corners.
+ */
+export function wallFromPlan(x: number, y: number): boolean {
+  const u0 = U(), fid = u0.floorId, p = P(), floor = p.floors.find((f) => f.id === fid)!;
+  const hit = p.walls.find((w) => {
+    if (w.floorId !== fid) return false;
+    const len = Math.hypot(w.x2 - w.x1, w.y2 - w.y1) || 1, dx = x - w.x1, dy = y - w.y1;
+    const a = (dx * (w.x2 - w.x1) + dy * (w.y2 - w.y1)) / len, b = Math.abs(-dx * (w.y2 - w.y1) + dy * (w.x2 - w.x1)) / len;
+    return a > -0.01 && a < len + 0.01 && b < w.t / 2 + 0.02;
+  });
+  if (hit) { status('Hier steht schon eine Wand'); return false; }
+  type L = { ax: number; ay: number; ux: number; uy: number; len: number; s: number };
+  const near: L[] = [];
+  for (const u of p.underlays.filter((q) => q.floorId === fid && q.visible)) {
+    const hid = new Set(u.hidden.map((h) => u.layers.indexOf(h)));
+    for (let i = 0, k = 0; i < u.segs.length; i += 4, k++) {
+      if (hid.has(u.layerOf[k])) continue;
+      const ax = u.segs[i], ay = u.segs[i + 1], bx = u.segs[i + 2], by = u.segs[i + 3];
+      if (Math.min(ax, bx) > x + 0.9 || Math.max(ax, bx) < x - 0.9 || Math.min(ay, by) > y + 0.9 || Math.max(ay, by) < y - 0.9) continue;
+      const len = Math.hypot(bx - ax, by - ay); if (len < 0.05) continue;
+      const ux = (bx - ax) / len, uy = (by - ay) / len, t = (x - ax) * ux + (y - ay) * uy;
+      if (t < -0.05 || t > len + 0.05) continue;
+      const s = -(x - ax) * uy + (y - ay) * ux;
+      if (Math.abs(s) < 0.8) near.push({ ax, ay, ux, uy, len, s });
+    }
+  }
+  let best: { a: L; b: L; gap: number } | null = null;
+  for (let i = 0; i < near.length; i++) for (let j = i + 1; j < near.length; j++) {
+    const a = near[i], b = near[j];
+    const cr = a.ux * b.uy - a.uy * b.ux;
+    if (Math.abs(cr) > 0.035) continue;
+    const dot = a.ux * b.ux + a.uy * b.uy, sb = dot > 0 ? b.s : -b.s;
+    if (Math.sign(a.s) === Math.sign(sb) || a.s === 0) continue;
+    const gap = Math.abs(a.s) + Math.abs(sb);
+    if (gap < 0.04 || gap > 0.8) continue;
+    if (!best || gap < best.gap) best = { a, b, gap };
+  }
+  if (!best) { status('Keine Wand erkannt: zwischen zwei parallele Planlinien klicken (Wanddicke 4 bis 80 cm)'); return false; }
+  const { a, b, gap } = best;
+  // common length along a
+  const proj = (px: number, py: number) => (px - x) * a.ux + (py - y) * a.uy;
+  const ia = [proj(a.ax, a.ay), proj(a.ax + a.ux * a.len, a.ay + a.uy * a.len)].sort((m, n) => m - n);
+  const ib = [proj(b.ax, b.ay), proj(b.ax + b.ux * b.len, b.ay + b.uy * b.len)].sort((m, n) => m - n);
+  const o0 = Math.max(ia[0], ib[0]), o1 = Math.min(ia[1], ib[1]);
+  if (o1 - o0 < 0.1) { status('Die beiden Linien überlappen zu wenig'); return false; }
+  const nx = -a.uy, ny = a.ux, bs = (a.ux * b.ux + a.uy * b.uy) > 0 ? b.s : -b.s;
+  const mid = (a.s + bs) / 2; // signed offset of the axis from the click
+  const cx = x - nx * mid, cy = y - ny * mid;
+  let p1: V2 = [cx + a.ux * o0, cy + a.uy * o0], p2: V2 = [cx + a.ux * o1, cy + a.uy * o1];
+  const t = Math.round(gap * 1000) / 1000;
+  // join corners with existing walls
+  const others = p.walls.filter((w) => w.floorId === fid);
+  const moved = new Map<string, Partial<Wall>>();
+  const join = (e: V2): V2 => {
+    for (const w of others) {
+      const wl = Math.hypot(w.x2 - w.x1, w.y2 - w.y1); if (wl < 1e-6) continue;
+      const wx = (w.x2 - w.x1) / wl, wy = (w.y2 - w.y1) / wl;
+      const den = a.ux * wy - a.uy * wx; if (Math.abs(den) < 0.3) continue;
+      const k = ((w.x1 - e[0]) * wy - (w.y1 - e[1]) * wx) / den;
+      const X: V2 = [e[0] + a.ux * k, e[1] + a.uy * k];
+      if (Math.hypot(X[0] - e[0], X[1] - e[1]) > Math.max(t, w.t) + 0.06) continue;
+      const along = (X[0] - w.x1) * wx + (X[1] - w.y1) * wy;
+      if (along < -(t + 0.06) || along > wl + t + 0.06) continue;
+      const d1 = Math.hypot(X[0] - w.x1, X[1] - w.y1), d2 = Math.hypot(X[0] - w.x2, X[1] - w.y2), lim = t + w.t + 0.06;
+      if (d1 < lim && d1 <= d2) moved.set(w.id, { ...(moved.get(w.id) || {}), x1: X[0], y1: X[1] });
+      else if (d2 < lim) moved.set(w.id, { ...(moved.get(w.id) || {}), x2: X[0], y2: X[1] });
+      return X;
+    }
+    return e;
+  };
+  p1 = join(p1); p2 = join(p2);
+  const wall: Wall = { id: uid('w'), floorId: fid, x1: p1[0], y1: p1[1], x2: p2[0], y2: p2[1], t, h: u0.wallH ?? floor.height };
+  store.edit((q) => ({ ...q, walls: [...q.walls.map((w) => (moved.has(w.id) ? { ...w, ...moved.get(w.id) } : w)), wall] }));
+  status(`Wand übernommen: ${(Math.hypot(p2[0] - p1[0], p2[1] - p1[1])).toFixed(2)} m lang, ${Math.round(t * 100)} cm dick${moved.size ? ', Ecke verbunden' : ''}`);
+  return true;
 }

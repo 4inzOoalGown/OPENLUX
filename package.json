@@ -1,6 +1,6 @@
 {
   "name": "lichtplaner",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "OPENLUX Lichtplaner: Lichtberechnung mit DWG/DXF-Grundriss, LDT/IES-Leuchtendaten und Radiosity",
   "main": "electron/main.cjs",
   "scripts": {

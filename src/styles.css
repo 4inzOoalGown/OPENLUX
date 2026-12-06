@@ -107,3 +107,12 @@ small.bad,b.bad,.bad{color:var(--bad)}
 .mk a:hover{border-color:var(--brown)}
 .mk small{color:var(--mute);font-size:11.5px}
 .dropzone{position:fixed;inset:0;background:rgba(138,74,29,.18);border:4px dashed var(--brown);display:grid;place-items:center;z-index:60;font:600 20px "Segoe UI",sans-serif;color:var(--ink);pointer-events:none}
+.dimbox{position:absolute;background:#fff;border:2px solid var(--blue);border-radius:6px;padding:4px 8px;display:flex;flex-direction:column;pointer-events:none;box-shadow:0 4px 12px rgba(0,0,0,.18);z-index:5}
+.dimbox b{font-size:16px;font-family:Consolas,monospace}
+.dimbox small{color:var(--mute);font-size:11px}
+.furngrid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.furncard{display:flex;gap:8px;align-items:center;text-align:left;padding:6px;border:1px solid var(--line);border-radius:6px;background:#fff;cursor:pointer;min-height:56px}
+.furncard:hover{border-color:var(--steel)}
+.furncard.sel{border-color:var(--brown);box-shadow:0 0 0 1px var(--brown) inset}
+.furncard b{display:block;font-size:12.5px;font-weight:600;line-height:1.2}
+.furncard small{display:block;color:var(--mute);font-size:11px}

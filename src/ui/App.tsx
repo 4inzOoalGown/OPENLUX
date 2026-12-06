@@ -13,6 +13,7 @@ import { fmt } from '../util';
 
 const TOOLS: { id: Tool; label: string; key: string }[] = [
   { id: 'select', label: 'Auswahl', key: 'V' },
+  { id: 'wallpick', label: 'Wand übernehmen', key: 'Q' },
   { id: 'wall', label: 'Wand', key: 'W' },
   { id: 'fill', label: 'Raum füllen', key: 'F' },
   { id: 'room', label: 'Raum zeichnen', key: 'P' },

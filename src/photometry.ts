@@ -182,3 +182,40 @@ export function genericTypes(): LumType[] {
     mk('Lichtband 1.5 m, breitstrahlend', 5200, 38, 1.5, 0.1, { mode: 'wide' }),
   ];
 }
+
+/** cos^n exponent for a beam angle (full angle at 50 % of the peak intensity) */
+export const nForBeam = (beamDeg: number) => Math.log(0.5) / Math.log(Math.cos(beamDeg / 2 * Math.PI / 180));
+
+/**
+ * Catalogue of generic luminaires with typical data-sheet values (flux, power, size, beam angle),
+ * e.g. 625 panels 3600 to 4300 lm at 110 to 130 lm/W, high bays 15 000 to 30 000 lm at 100 to 150 lm/W.
+ * Not real products: for a binding design load the manufacturer's LDT or IES file.
+ */
+export function genericCatalog(): LumType[] {
+  const G = 'Generisch (typische Werte)';
+  const mk = (key: string, name: string, flux: number, watt: number, L: number, W: number, spec: ManualSpec): LumType =>
+    ({ id: 'gen-' + key, name, maker: G, flux, watt, L, W, phot: manualPhot(spec, flux), source: 'generic', manual: spec });
+  const beam = (b: number): ManualSpec => ({ mode: 'deep', n: nForBeam(b) });
+  return [
+    mk('panel-opal', 'LED-Panel 625 × 625 opal, 120°', 3600, 30, 0.6, 0.6, { mode: 'lambert' }),
+    mk('panel-prism', 'LED-Panel 625 × 625 Mikroprisma UGR<19, 90°', 4300, 36, 0.6, 0.6, beam(90)),
+    mk('panel-1200', 'LED-Panel 1200 × 300 opal', 4000, 33, 1.2, 0.3, { mode: 'lambert' }),
+    mk('linear-prism', 'Anbau-Langfeldleuchte 1500 mm Mikroprisma, 90°', 5200, 38, 1.5, 0.08, beam(90)),
+    mk('linear-opal', 'Anbau-Langfeldleuchte 1500 mm opal', 5000, 38, 1.5, 0.08, { mode: 'lambert' }),
+    mk('band', 'Lichtband 1500 mm, breitstrahlend', 5200, 38, 1.5, 0.1, { mode: 'wide' }),
+    mk('pend-70', 'Pendelleuchte 1500 mm direkt/indirekt 70/30', 6000, 45, 1.5, 0.2, { mode: 'dirind', down: 0.7 }),
+    mk('pend-50', 'Pendelleuchte 1500 mm direkt/indirekt 50/50', 8000, 60, 1.5, 0.25, { mode: 'dirind', down: 0.5 }),
+    mk('floor-ind', 'Stehleuchte direkt/indirekt 20/80', 10000, 80, 0.4, 0.4, { mode: 'dirind', down: 0.2 }),
+    mk('dl-1000', 'Downlight Ø 150, 1000 lm, 100°', 1000, 9, 0.15, 0.15, beam(100)),
+    mk('dl-2000', 'Downlight Ø 200, 2000 lm, 100°', 2000, 18, 0.2, 0.2, beam(100)),
+    mk('dl-3000-60', 'Downlight Ø 200, 3000 lm, 60°', 3000, 25, 0.2, 0.2, beam(60)),
+    mk('dl-refl-40', 'Downlight Reflektor, 2000 lm, 40°', 2000, 20, 0.15, 0.15, beam(40)),
+    mk('spot-25', 'Stromschienenstrahler 25°, 2500 lm', 2500, 25, 0.1, 0.1, beam(25)),
+    mk('spot-15', 'Stromschienenstrahler 15°, 1500 lm', 1500, 15, 0.08, 0.08, beam(15)),
+    mk('round-350', 'Decken- und Wandleuchte rund Ø 350 opal', 2500, 22, 0.35, 0.35, { mode: 'lambert' }),
+    mk('wet-1500', 'Feuchtraumleuchte 1500 mm IP65', 4800, 36, 1.5, 0.1, { mode: 'wide' }),
+    mk('hb-15k', 'Hallenstrahler 15 000 lm, 90°', 15000, 110, 0.4, 0.4, beam(90)),
+    mk('hb-20k', 'Hallenstrahler 20 000 lm, 70°', 20000, 150, 0.45, 0.45, beam(70)),
+    mk('hb-30k', 'Hallenstrahler 30 000 lm, 110°', 30000, 220, 0.5, 0.5, beam(110)),
+  ];
+}

@@ -1,7 +1,7 @@
 /** Luminaire library: manufacturer data collected once, kept on this PC and usable in every project. */
 import { useSyncExternalStore } from 'react';
 import type { LumType } from './types';
-import { parseLumFile, compile } from './photometry';
+import { parseLumFile, compile, genericCatalog } from './photometry';
 import { decodeText, uid } from './util';
 
 export interface LibEntry extends LumType { added: string; from?: string; lmw?: number }
@@ -76,3 +76,10 @@ export const MAKER_LINKS: { name: string; url: string; note: string }[] = [
   { name: 'Signify / Philips', url: 'https://www.lighting.philips.com', note: 'Produktseite, Photometrie' },
   { name: 'Ledvance', url: 'https://www.ledvance.com', note: 'Produktseite, Downloads' },
 ];
+
+/** built-in generic luminaires, always shown in the library, not removable */
+let builtins: LibEntry[] | null = null;
+export function builtinLibrary(): LibEntry[] {
+  if (!builtins) builtins = genericCatalog().map((t) => ({ ...t, added: '', lmw: t.watt > 0 ? compile(t.phot).flux / t.watt : undefined }));
+  return builtins;
+}

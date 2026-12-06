@@ -265,3 +265,9 @@ export function wallAxis(a: V2, b: V2, t: number, align: 'center' | 'left' | 'ri
   const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / len, ny = (b[0] - a[0]) / len, o = (align === 'left' ? 1 : -1) * t / 2;
   return [[a[0] + nx * o, a[1] + ny * o], [b[0] + nx * o, b[1] + ny * o]];
 }
+
+/** for drawing: how far a wall is extended at its start and end so joined corners are closed */
+export function wallEndExt(w: WallRect & { id?: string }, all: (WallRect & { id?: string })[]): [number, number] {
+  const joined = (x: number, y: number) => all.some((o) => o !== w && (Math.hypot(o.x1 - x, o.y1 - y) < 0.01 || Math.hypot(o.x2 - x, o.y2 - y) < 0.01));
+  return [joined(w.x1, w.y1) ? w.t / 2 : 0, joined(w.x2, w.y2) ? w.t / 2 : 0];
+}

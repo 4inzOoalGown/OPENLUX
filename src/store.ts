@@ -3,7 +3,7 @@ import type { Floor, Lum, LumType, Project, Room, RoomResult, Underlay } from '.
 import { b64ToF32, b64ToU16, f32ToB64, u16ToB64, uid } from './util';
 import { genericTypes } from './photometry';
 
-export type Tool = 'select' | 'room' | 'rect' | 'lum' | 'obs' | 'furn' | 'wall' | 'fill' | 'origin' | 'scale';
+export type Tool = 'select' | 'room' | 'rect' | 'lum' | 'obs' | 'furn' | 'wall' | 'wallpick' | 'fill' | 'origin' | 'scale';
 export type Sel = { kind: 'room' | 'lum' | 'type' | 'underlay' | 'floor' | 'furn' | 'wall'; id: string } | null;
 
 export interface UIState {
@@ -23,6 +23,7 @@ export interface UIState {
   wallT: number;
   wallH: number | null;
   wallAlign: 'center' | 'left' | 'right';
+  furnOver: Record<string, Partial<{ w: number; d: number; z0: number; z1: number; rho: number; task: boolean }>>;
 }
 
 export function newProject(): Project {
@@ -34,7 +35,7 @@ export function newProject(): Project {
 let project: Project = newProject();
 let ui: UIState = {
   floorId: project.floors[0].id, tool: 'select', sel: null, multi: [], view: '2d', showColors: true, showValues: true,
-  filePath: null, dirty: false, busy: null, progress: 0, status: 'Bereit', furnKind: 'desk160', wallT: 0.15, wallH: null, wallAlign: 'center',
+  filePath: null, dirty: false, busy: null, progress: 0, status: 'Bereit', furnKind: 'desk160', wallT: 0.15, wallH: null, wallAlign: 'center', furnOver: {},
 };
 const subs = new Set<() => void>();
 const emit = () => subs.forEach((f) => f());

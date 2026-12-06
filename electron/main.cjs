@@ -12,7 +12,10 @@ const DIST = path.join(__dirname, '..', 'dist');
 let win = null;
 const projectArg = (argv) => argv.slice(1).find((a) => /\.lpj$/i.test(a) && fs.existsSync(a)) || null;
 
-if (!app.requestSingleInstanceLock()) { app.quit(); }
+// test mode for automated checks: invisible window, own data folder, no single-instance lock
+const TEST = process.argv.includes('--lp-test');
+if (TEST) app.setPath('userData', path.join(app.getPath('temp'), 'lichtplaner-test'));
+else if (!app.requestSingleInstanceLock()) { app.quit(); }
 app.on('second-instance', (_e, argv) => {
   if (!win) return;
   if (win.isMinimized()) win.restore();
@@ -30,16 +33,20 @@ function createWindow() {
     title: 'Lichtplaner',
     backgroundColor: '#e9e9e6',
     icon: path.join(__dirname, '..', 'build', 'icon.png'),
+    // test mode: the window is drawn (so screenshots work) but transparent, off screen, not in the taskbar, never focused
+    ...(TEST ? { x: -30000, y: -30000, opacity: 0, skipTaskbar: true, focusable: false, show: false } : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      backgroundThrottling: !TEST,
     },
   });
   Menu.setApplicationMenu(null);
   const devUrl = process.env.LP_DEV_URL;
   win.loadURL(devUrl || 'app://local/index.html');
+  if (TEST) win.showInactive();
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) shell.openExternal(url);
     return { action: 'deny' };

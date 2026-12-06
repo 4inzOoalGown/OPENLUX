@@ -2,28 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { store, useStore } from '../store';
 import type { Project, Room, Underlay, V2 } from '../types';
 import { bbox, inside, labelPoint, distToSeg } from '../geometry';
-import { addFurniture, addObserver, addWall, createRoom, fillRoom, placeLum, roomAt, setOrigin, updateFurniture, updateLums, deleteSelection } from '../actions';
-import { wallAxis } from '../geometry';
+import { wallFromPlan, addFurniture, addObserver, addWall, createRoom, fillRoom, placeLum, roomAt, setOrigin, updateFurniture, updateLums, deleteSelection } from '../actions';
+import { wallAxis, wallEndExt } from '../geometry';
+import { SegIndex, findSnap, parseDim } from './snap';
 import { falseColor, fmt } from '../util';
 
 type View = { s: number; ox: number; oy: number };
-
-/** endpoint snap index */
-class SnapIndex {
-  cell = 0.5; map = new Map<string, number[]>();
-  constructor(pts: number[]) { for (let i = 0; i < pts.length; i += 2) this.add(pts[i], pts[i + 1]); }
-  key(x: number, y: number) { return Math.floor(x / this.cell) + ',' + Math.floor(y / this.cell); }
-  add(x: number, y: number) { const k = this.key(x, y); let a = this.map.get(k); if (!a) { a = []; this.map.set(k, a); } a.push(x, y); }
-  near(x: number, y: number, tol: number): V2 | null {
-    const r = Math.ceil(tol / this.cell); const cx = Math.floor(x / this.cell), cy = Math.floor(y / this.cell);
-    let best: V2 | null = null, bd = tol;
-    for (let i = -r; i <= r; i++) for (let j = -r; j <= r; j++) {
-      const a = this.map.get((cx + i) + ',' + (cy + j)); if (!a) continue;
-      for (let k = 0; k < a.length; k += 2) { const d = Math.hypot(a[k] - x, a[k + 1] - y); if (d < bd) { bd = d; best = [a[k], a[k + 1]]; } }
-    }
-    return best;
-  }
-}
 
 const pathCache = new Map<string, Path2D>();
 function underlayPath(u: Underlay): Path2D {
@@ -70,7 +54,7 @@ export default function PlanView({ onScale }: { onScale: (a: V2, b: V2) => void 
   const cv = useRef<HTMLCanvasElement>(null);
   const [view, setView] = useState<View>({ s: 40, ox: 80, oy: 600 });
   const [draft, setDraft] = useState<V2[]>([]);
-  const [hover, setHover] = useState<{ w: V2; snap: boolean } | null>(null);
+  const [hover, setHover] = useState<{ w: V2; snap: boolean; kind?: string | null } | null>(null);
   const drag = useRef<null | { kind: 'pan' | 'lum' | 'furn' | 'vertex' | 'rect'; sx: number; sy: number; v0: View; w0: V2; ids?: string[]; orig?: Map<string, V2>; room?: string; vi?: number; moved?: boolean }>(null);
   const viewRef = useRef(view); viewRef.current = view;
   const bgRef = useRef<{ key: string; cv: HTMLCanvasElement } | null>(null);
@@ -82,23 +66,23 @@ export default function PlanView({ onScale }: { onScale: (a: V2, b: V2) => void 
   const furn = p.furniture.filter((f) => f.floorId === floorId);
   const walls = p.walls.filter((w) => w.floorId === floorId);
 
-  // snap index
-  const snapRef = useRef<{ key: string; idx: SnapIndex } | null>(null);
-  const snapKey = unders.map((u) => u.id + u.hidden.length).join() + '|' + rooms.map((r) => r.id + r.poly.length + r.poly[0]?.[0]).join() + '|' + walls.map((w) => w.id + w.x1 + w.y2).join();
+  // snap index: plan lines, wall faces and axes, room edges
+  const snapRef = useRef<{ key: string; idx: SegIndex } | null>(null);
+  const snapKey = unders.map((u) => u.id + u.hidden.length + u.segs[0]).join() + '|' + rooms.map((r) => r.id + r.poly.length + r.poly[0]?.[0]).join() + '|' + walls.map((w) => w.id + w.x1 + w.y2 + w.t).join();
   if (!snapRef.current || snapRef.current.key !== snapKey) {
-    const pts: number[] = [];
+    const sg: number[] = [];
     for (const u of unders) {
       const hid = new Set(u.hidden.map((h) => u.layers.indexOf(h)));
-      for (let i = 0, k = 0; i < u.segs.length; i += 4, k++) if (!hid.has(u.layerOf[k])) pts.push(u.segs[i], u.segs[i + 1], u.segs[i + 2], u.segs[i + 3]);
+      for (let i = 0, k = 0; i < u.segs.length; i += 4, k++) if (!hid.has(u.layerOf[k])) sg.push(u.segs[i], u.segs[i + 1], u.segs[i + 2], u.segs[i + 3]);
     }
-    rooms.forEach((r) => r.poly.forEach(([x, y]) => pts.push(x, y)));
+    rooms.forEach((r) => r.poly.forEach((a, i) => { const b = r.poly[(i + 1) % r.poly.length]; sg.push(a[0], a[1], b[0], b[1]); }));
     walls.forEach((w) => {
-      pts.push(w.x1, w.y1, w.x2, w.y2);
       const len = Math.hypot(w.x2 - w.x1, w.y2 - w.y1) || 1, nx = -(w.y2 - w.y1) / len * w.t / 2, ny = (w.x2 - w.x1) / len * w.t / 2;
-      pts.push(w.x1 + nx, w.y1 + ny, w.x2 + nx, w.y2 + ny, w.x1 - nx, w.y1 - ny, w.x2 - nx, w.y2 - ny);
+      sg.push(w.x1, w.y1, w.x2, w.y2, w.x1 + nx, w.y1 + ny, w.x2 + nx, w.y2 + ny, w.x1 - nx, w.y1 - ny, w.x2 - nx, w.y2 - ny, w.x1 + nx, w.y1 + ny, w.x1 - nx, w.y1 - ny, w.x2 + nx, w.y2 + ny, w.x2 - nx, w.y2 - ny);
     });
-    snapRef.current = { key: snapKey, idx: new SnapIndex(pts) };
+    snapRef.current = { key: snapKey, idx: new SegIndex(sg) };
   }
+  const [dim, setDim] = useState<string | null>(null);
 
   const toW = (sx: number, sy: number, v = viewRef.current): V2 => [(sx - v.ox) / v.s, (v.oy - sy) / v.s];
   const toS = (x: number, y: number, v = viewRef.current): V2 => [x * v.s + v.ox, v.oy - y * v.s];
@@ -184,8 +168,10 @@ export default function PlanView({ onScale }: { onScale: (a: V2, b: V2) => void 
     for (const w of walls) {
       const sel = ui.sel?.kind === 'wall' && ui.sel.id === w.id;
       const len = Math.hypot(w.x2 - w.x1, w.y2 - w.y1) || 1, nx = -(w.y2 - w.y1) / len * w.t / 2, ny = (w.x2 - w.x1) / len * w.t / 2;
+      const [e1, e2] = wallEndExt(w, walls), ux = (w.x2 - w.x1) / len, uy = (w.y2 - w.y1) / len;
+      const ax = w.x1 - ux * e1, ay = w.y1 - uy * e1, bx = w.x2 + ux * e2, by = w.y2 + uy * e2;
       W2(() => {
-        g.beginPath(); g.moveTo(w.x1 + nx, w.y1 + ny); g.lineTo(w.x2 + nx, w.y2 + ny); g.lineTo(w.x2 - nx, w.y2 - ny); g.lineTo(w.x1 - nx, w.y1 - ny); g.closePath();
+        g.beginPath(); g.moveTo(ax + nx, ay + ny); g.lineTo(bx + nx, by + ny); g.lineTo(bx - nx, by - ny); g.lineTo(ax - nx, ay - ny); g.closePath();
         g.fillStyle = sel ? 'rgba(27,90,194,0.55)' : 'rgba(55,58,64,0.78)'; g.fill();
         g.strokeStyle = sel ? '#1b5ac2' : '#15171a'; g.lineWidth = 1 / v.s; g.stroke();
       });
@@ -263,16 +249,19 @@ export default function PlanView({ onScale }: { onScale: (a: V2, b: V2) => void 
       W2(() => { g.beginPath(); g.moveTo(a[0] + nx, a[1] + ny); g.lineTo(b[0] + nx, b[1] + ny); g.lineTo(b[0] - nx, b[1] - ny); g.lineTo(a[0] - nx, a[1] - ny); g.closePath(); g.fillStyle = 'rgba(27,90,194,0.35)'; g.fill(); });
       const [mx, my] = toS((draft[0][0] + hover.w[0]) / 2, (draft[0][1] + hover.w[1]) / 2, v);
       g.font = '12px Segoe UI'; g.fillStyle = '#1b5ac2'; g.textAlign = 'center'; g.fillText(`${fmt(Math.hypot(hover.w[0] - draft[0][0], hover.w[1] - draft[0][1]), 2)} m`, mx, my - 10);
-    } else if (draft.length || (ui.tool === 'rect' && drag.current?.kind === 'rect')) {
+    } else if (draft.length) {
       const pts = [...draft]; if (hover) pts.push(hover.w);
       let poly = pts;
-      if (ui.tool === 'rect' && drag.current?.kind === 'rect' && hover) { const a = drag.current.w0, b = hover.w; poly = [a, [b[0], a[1]], b, [a[0], b[1]]]; }
+      if (ui.tool === 'rect' && draft.length && hover) { const a = draft[0], b = hover.w; poly = [a, [b[0], a[1]], b, [a[0], b[1]]]; }
       g.strokeStyle = '#1b5ac2'; g.lineWidth = 2; g.setLineDash([6, 4]); g.beginPath();
       poly.forEach(([x, y], i) => { const [sx, sy] = toS(x, y, v); if (i) g.lineTo(sx, sy); else g.moveTo(sx, sy); });
       if (ui.tool === 'rect') g.closePath();
       g.stroke(); g.setLineDash([]);
       poly.forEach(([x, y]) => { const [sx, sy] = toS(x, y, v); g.fillStyle = '#1b5ac2'; g.fillRect(sx - 3, sy - 3, 6, 6); });
-      if (poly.length >= 2) {
+      if (ui.tool === 'rect' && poly.length === 4) {
+        const [mx, my] = toS((poly[0][0] + poly[2][0]) / 2, (poly[0][1] + poly[2][1]) / 2, v);
+        g.font = '600 12px Segoe UI'; g.fillStyle = '#1b5ac2'; g.textAlign = 'center'; g.fillText(`${fmt(Math.abs(poly[2][0] - poly[0][0]), 2)} × ${fmt(Math.abs(poly[2][1] - poly[0][1]), 2)} m`, mx, my);
+      } else if (poly.length >= 2) {
         const a = poly[poly.length - 2], b = poly[poly.length - 1], [mx, my] = toS((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, v);
         const d = Math.hypot(b[0] - a[0], b[1] - a[1]);
         g.font = '12px Segoe UI'; g.fillStyle = '#1b5ac2'; g.fillText(`${fmt(d, 2)} m`, mx, my - 8);
@@ -280,7 +269,19 @@ export default function PlanView({ onScale }: { onScale: (a: V2, b: V2) => void 
     }
     if (hover) {
       const [sx, sy] = toS(hover.w[0], hover.w[1], v);
-      if (hover.snap) { g.strokeStyle = '#c01628'; g.lineWidth = 2; g.strokeRect(sx - 6, sy - 6, 12, 12); }
+      if (hover.kind) {
+        g.strokeStyle = '#c01628'; g.lineWidth = 2;
+        const k = hover.kind;
+        g.beginPath();
+        if (k === 'Endpunkt') g.rect(sx - 6, sy - 6, 12, 12);
+        else if (k === 'Mitte') { g.moveTo(sx, sy - 7); g.lineTo(sx + 7, sy + 5); g.lineTo(sx - 7, sy + 5); g.closePath(); }
+        else if (k === 'Schnittpunkt') { g.moveTo(sx - 6, sy - 6); g.lineTo(sx + 6, sy + 6); g.moveTo(sx + 6, sy - 6); g.lineTo(sx - 6, sy + 6); }
+        else if (k === 'Lot') { g.moveTo(sx - 7, sy + 6); g.lineTo(sx + 7, sy + 6); g.moveTo(sx, sy + 6); g.lineTo(sx, sy - 7); }
+        else if (k === 'Auf Linie') { g.arc(sx, sy, 6, 0, Math.PI * 2); }
+        else { g.moveTo(sx - 5, sy); g.lineTo(sx + 5, sy); g.moveTo(sx, sy - 5); g.lineTo(sx, sy + 5); }
+        g.stroke();
+        g.font = '600 11px Segoe UI'; g.textAlign = 'left'; g.lineWidth = 3; g.strokeStyle = 'rgba(255,255,255,.9)'; g.strokeText(k, sx + 10, sy + 16); g.fillStyle = '#c01628'; g.fillText(k, sx + 10, sy + 16);
+      }
       if (ui.tool !== 'select') { g.strokeStyle = 'rgba(27,90,194,.45)'; g.lineWidth = 1; g.beginPath(); g.moveTo(sx, 0); g.lineTo(sx, H); g.moveTo(0, sy); g.lineTo(W, sy); g.stroke(); }
     }
     // scale bar
@@ -289,14 +290,56 @@ export default function PlanView({ onScale }: { onScale: (a: V2, b: V2) => void 
   });
 
   // ---------- events
-  const pick = (sx: number, sy: number, raw: V2, shift: boolean): { w: V2; snap: boolean } => {
+  const lastPoint = (): V2 | null => draft[draft.length - 1] || null;
+  const pick = (sx: number, sy: number, raw: V2, shift: boolean): { w: V2; snap: boolean; kind: string | null } => {
     const tol = 10 / viewRef.current.s;
-    const s = snapRef.current?.idx.near(raw[0], raw[1], tol);
-    let w: V2 = s ? [s[0], s[1]] : [Math.round(raw[0] * 100) / 100, Math.round(raw[1] * 100) / 100];
-    const last = draft[draft.length - 1] || (drag.current?.kind === 'rect' ? drag.current.w0 : null);
-    if (shift && last && !s) { const dx = Math.abs(w[0] - last[0]), dy = Math.abs(w[1] - last[1]); w = dx > dy ? [w[0], last[1]] : [last[0], w[1]]; }
+    const h = findSnap(snapRef.current?.idx ?? null, raw[0], raw[1], tol, ui.tool === 'select' ? null : lastPoint(), shift);
     void sx; void sy;
-    return { w, snap: !!s };
+    return { w: h.w, snap: !!h.kind && h.kind !== 'Winkel', kind: h.kind ? (h.kind === 'Winkel' ? `${h.ang}°` : h.kind) : null };
+  };
+
+  /** a point given by click or by typed dimensions, for the drawing tools */
+  const applyPoint = (w: V2, dbl = false) => {
+    const tool = ui.tool;
+    if (tool === 'scale') { const nd = [...draft, w]; if (nd.length === 2) { setDraft([]); onScale(nd[0], nd[1]); } else setDraft(nd); return; }
+    if (tool === 'room') {
+      if (draft.length >= 3 && (dbl || Math.hypot(draft[0][0] - w[0], draft[0][1] - w[1]) < 1e-3)) { createRoom(draft); setDraft([]); return; }
+      setDraft([...draft, w]); return;
+    }
+    if (tool === 'rect') {
+      if (!draft.length) { setDraft([w]); return; }
+      const a = draft[0];
+      if (Math.abs(w[0] - a[0]) > 0.05 && Math.abs(w[1] - a[1]) > 0.05) createRoom([a, [w[0], a[1]], w, [a[0], w[1]]]);
+      setDraft([]); setHover(null); return;
+    }
+    if (tool === 'wall') {
+      if (dbl) { setDraft([]); return; }
+      const last = draft[draft.length - 1];
+      if (last) addWall(last, w);
+      setDraft([w]); return;
+    }
+  };
+
+  /** typed dimensions: length (and angle), rectangle size or coordinates */
+  const applyDim = (text: string) => {
+    const d = parseDim(text), last = lastPoint();
+    if (!d) { store.ui({ status: 'Eingabe nicht verstanden. Beispiele: 3.25   3.25<90   6x4   2;3' }); return; }
+    if (d.x != null && d.y != null) { applyPoint(last && ui.tool !== 'rect' && text.trim().startsWith('@') ? [last[0] + d.x, last[1] + d.y] : [d.x, d.y]); return; }
+    if (!last) { store.ui({ status: 'Zuerst den Anfangspunkt anklicken oder Koordinaten eingeben, z. B. 0;0' }); return; }
+    if (ui.tool === 'rect') {
+      const sx2 = hover && hover.w[0] < last[0] ? -1 : 1, sy2 = hover && hover.w[1] < last[1] ? -1 : 1;
+      const wd = d.w ?? d.len ?? 0, ht = d.h ?? d.len ?? 0;
+      if (wd > 0 && ht > 0) applyPoint([last[0] + sx2 * wd, last[1] + sy2 * ht]);
+      return;
+    }
+    if (d.len == null) { store.ui({ status: 'Länge eingeben, z. B. 3.25 oder 3.25<90' }); return; }
+    let ang = d.ang;
+    if (ang == null) {
+      const tw = hover?.w ?? [last[0] + 1, last[1]];
+      ang = Math.atan2(tw[1] - last[1], tw[0] - last[0]) * 180 / Math.PI;
+    }
+    const r = ang * Math.PI / 180;
+    applyPoint([Math.round((last[0] + Math.cos(r) * d.len) * 1000) / 1000, Math.round((last[1] + Math.sin(r) * d.len) * 1000) / 1000]);
   };
 
   const hitLum = (w: V2) => {
@@ -325,35 +368,21 @@ export default function PlanView({ onScale }: { onScale: (a: V2, b: V2) => void 
     el.focus();
     if (e.button === 1 || e.button === 2) { drag.current = { kind: 'pan', sx, sy, v0: view, w0: raw }; return; }
     const tool = ui.tool;
-    if (tool === 'room' || tool === 'scale') {
+    if (tool === 'room' || tool === 'scale' || tool === 'rect') {
       const { w } = pick(sx, sy, raw, e.shiftKey);
-      if (tool === 'scale') {
-        const nd = [...draft, w];
-        if (nd.length === 2) { setDraft([]); onScale(nd[0], nd[1]); } else setDraft(nd);
-        return;
-      }
-      if (draft.length >= 3) {
-        const [fx, fy] = toS(draft[0][0], draft[0][1]);
-        if (Math.hypot(fx - sx, fy - sy) < 10) { createRoom(draft); setDraft([]); return; }
-      }
-      if (e.detail === 2 && draft.length >= 3) { createRoom(draft); setDraft([]); return; }
-      setDraft([...draft, w]);
+      if (tool === 'room' && draft.length >= 3) { const [fx, fy] = toS(draft[0][0], draft[0][1]); if (Math.hypot(fx - sx, fy - sy) < 10) { applyPoint(draft[0]); return; } }
+      if (tool === 'rect' && !draft.length) drag.current = { kind: 'rect', sx, sy, v0: view, w0: w };
+      applyPoint(w, e.detail === 2 && tool === 'room');
+      setDim(null);
       return;
     }
-    if (tool === 'rect') { const { w } = pick(sx, sy, raw, false); drag.current = { kind: 'rect', sx, sy, v0: view, w0: w }; return; }
     if (tool === 'lum') { const { w } = pick(sx, sy, raw, false); placeLum(w[0], w[1]); return; }
     if (tool === 'obs') { addObserver(Math.round(raw[0] * 100) / 100, Math.round(raw[1] * 100) / 100); return; }
     if (tool === 'furn') { const { w } = pick(sx, sy, raw, false); addFurniture(w[0], w[1]); return; }
     if (tool === 'fill') { fillRoom(raw[0], raw[1]); return; }
+    if (tool === 'wallpick') { wallFromPlan(raw[0], raw[1]); return; }
     if (tool === 'origin') { const { w } = pick(sx, sy, raw, false); setOrigin(w[0], w[1]); return; }
-    if (tool === 'wall') {
-      const { w } = pick(sx, sy, raw, e.shiftKey);
-      if (e.detail === 2) { setDraft([]); return; }
-      const last = draft[draft.length - 1];
-      if (last) addWall(last, w);
-      setDraft([w]);
-      return;
-    }
+    if (tool === 'wall') { const { w } = pick(sx, sy, raw, e.shiftKey); applyPoint(w, e.detail === 2); setDim(null); return; }
     // select tool
     if (ui.sel?.kind === 'room') {
       const rm = rooms.find((x) => x.id === ui.sel!.id);
@@ -394,7 +423,7 @@ export default function PlanView({ onScale }: { onScale: (a: V2, b: V2) => void 
     if (d?.kind === 'lum' && d.orig) {
       if (!d.moved && Math.hypot(sx - d.sx, sy - d.sy) < 4) return;
       if (!d.moved) { store.edit((q) => q); d.moved = true; }
-      const s = snapRef.current?.idx.near(raw[0], raw[1], 8 / view.s);
+      const sh = findSnap(snapRef.current?.idx ?? null, raw[0], raw[1], 8 / view.s, null, false), s = sh.kind === 'Endpunkt' || sh.kind === 'Mitte' || sh.kind === 'Schnittpunkt' ? sh.w : null;
       let dx = raw[0] - d.w0[0], dy = raw[1] - d.w0[1];
       if (s && d.ids!.length === 1) { const o = d.orig.get(d.ids![0])!; dx = s[0] - o[0]; dy = s[1] - o[1]; }
       else { dx = Math.round(dx * 100) / 100; dy = Math.round(dy * 100) / 100; }
@@ -424,10 +453,8 @@ export default function PlanView({ onScale }: { onScale: (a: V2, b: V2) => void 
   const onUp = (e: React.MouseEvent) => {
     const d = drag.current; drag.current = null;
     if (d?.kind === 'rect') {
-      const el = cv.current!; const r = el.getBoundingClientRect(); const raw = toW(e.clientX - r.left, e.clientY - r.top);
-      const { w } = pick(0, 0, raw, false), a = d.w0;
-      if (Math.abs(w[0] - a[0]) > 0.2 && Math.abs(w[1] - a[1]) > 0.2) createRoom([a, [w[0], a[1]], w, [a[0], w[1]]]);
-      setHover(null);
+      const el = cv.current!; const r = el.getBoundingClientRect(); const sx = e.clientX - r.left, sy = e.clientY - r.top;
+      if (Math.hypot(sx - d.sx, sy - d.sy) > 8) applyPoint(pick(sx, sy, toW(sx, sy), false).w);
     }
   };
 
@@ -438,6 +465,15 @@ export default function PlanView({ onScale }: { onScale: (a: V2, b: V2) => void 
   };
 
   const onKey = (e: React.KeyboardEvent) => {
+    const drawing = ui.tool === 'wall' || ui.tool === 'room' || ui.tool === 'rect' || ui.tool === 'scale';
+    if (drawing && dim != null) {
+      if (e.key === 'Enter') { e.preventDefault(); applyDim(dim); setDim(null); return; }
+      if (e.key === 'Escape') { setDim(null); return; }
+      if (e.key === 'Backspace') { setDim(dim.slice(0, -1) || null); return; }
+      if (e.key === 'Tab') { e.preventDefault(); if (!dim.includes('<')) setDim(dim + '<'); return; }
+      if (e.key.length === 1 && /[0-9.,;<xX*@\- ]/.test(e.key)) { setDim(dim + e.key); return; }
+    }
+    if (drawing && e.key.length === 1 && /[0-9.,@\-]/.test(e.key) && !e.ctrlKey) { setDim(e.key); return; }
     if (e.key === 'Escape') { setDraft([]); setHover(null); store.ui({ tool: 'select', sel: null, multi: [] }); }
     else if (e.key === 'Enter' && ui.tool === 'room' && draft.length >= 3) { createRoom(draft); setDraft([]); }
     else if (e.key === 'Enter' && ui.tool === 'wall') { setDraft([]); }
@@ -461,7 +497,7 @@ export default function PlanView({ onScale }: { onScale: (a: V2, b: V2) => void 
     }
   };
 
-  useEffect(() => { if (ui.tool !== 'room' && ui.tool !== 'scale' && ui.tool !== 'wall') setDraft([]); }, [ui.tool]);
+  useEffect(() => { setDraft([]); setDim(null); }, [ui.tool]);
 
   return (
     <div className="plan">
@@ -469,6 +505,11 @@ export default function PlanView({ onScale }: { onScale: (a: V2, b: V2) => void 
         onWheel={onWheel} onKeyDown={onKey} onContextMenu={(e) => e.preventDefault()}
         style={{ cursor: ui.tool === 'select' ? 'default' : 'crosshair' }} />
       <div className="hint">{hint(ui.tool, draft.length)}</div>
+      {dim != null && (() => {
+        const [hx, hy] = hover ? toS(hover.w[0], hover.w[1]) : [120, 120];
+        const d = parseDim(dim);
+        return <div className="dimbox" style={{ left: hx + 18, top: hy + 20 }}><b>{dim}</b><small>{!d ? 'Eingabe …' : d.x != null ? 'Koordinaten x;y' : d.w != null ? 'Rechteck Breite × Tiefe' : d.ang != null ? 'Länge und Winkel' : 'Länge in m, Richtung zur Maus (Tab: Winkel)'}</small><small>Enter übernimmt, Esc bricht ab</small></div>;
+      })()}
       <button className="fitbtn" onClick={fit} title="Ganzen Plan zeigen">Alles zeigen</button>
     </div>
   );
@@ -478,10 +519,11 @@ const areaOf = (q: V2[]) => { let s = 0; for (let i = 0, j = q.length - 1; i < q
 
 function hint(tool: string, n: number) {
   switch (tool) {
-    case 'room': return n < 3 ? 'Raum zeichnen: Ecken anklicken (fängt an Planlinien). Shift = rechtwinklig. Rücktaste = letzten Punkt löschen.' : 'Ersten Punkt anklicken, Doppelklick oder Enter schliesst den Raum. Esc bricht ab.';
-    case 'rect': return 'Rechteckraum: erste Ecke drücken, zur Gegenecke ziehen, loslassen.';
+    case 'room': return n === 0 ? 'Raum zeichnen: Ecken anklicken (rastet ein: Endpunkt, Mitte, Schnittpunkt, Linie, Lot). Oder Koordinaten tippen, z. B. 0;0 und Enter.' : n < 3 ? 'Raum zeichnen: Ecken anklicken (fängt an Planlinien). Shift = rechtwinklig. Rücktaste = letzten Punkt löschen.' : 'Ersten Punkt anklicken, Doppelklick oder Enter schliesst den Raum. Esc bricht ab.';
+    case 'rect': return n === 0 ? 'Rechteckraum: erste Ecke anklicken (oder 0;0 tippen).' : 'Gegenecke anklicken oder Masse tippen, z. B. 6x4 und Enter (Richtung zur Maus).';
     case 'lum': return 'Leuchte setzen: in den Raum klicken. Typ links in der Leuchtenliste wählen.';
-    case 'wall': return n === 0 ? 'Wand: Anfangspunkt anklicken (rastet an Planlinien und Wandecken ein). Dicke, Höhe und Ausrichtung links unter „Wände“.' : 'Nächsten Punkt anklicken, die Wand wird fortgesetzt. Shift = rechtwinklig. Doppelklick, Enter oder Esc beendet.';
+    case 'wall': return n === 0 ? 'Wand: Anfangspunkt anklicken (rastet ein: Endpunkt, Mitte, Schnittpunkt, Linie, Lot, beide Wandseiten) oder 0;0 tippen. Dicke, Höhe und Achse links unter „Wände“.' : 'Nächster Punkt: anklicken oder Länge tippen (z. B. 4.5, Tab für Winkel: 4.5<90) und Enter. Shift = rechtwinklig. Doppelklick oder Esc beendet.';
+    case 'wallpick': return 'Wand übernehmen: im DWG zwischen die zwei Linien einer Wand klicken. Dicke und Verlauf werden erkannt, Ecken werden mit den Nachbarwänden verbunden. Höhe links unter „Wände“.';
     case 'fill': return 'Raum füllen: in einen von Wänden umschlossenen Bereich klicken. Der Raum entsteht an den Wandinnenseiten, mit der Wandhöhe als Raumhöhe.';
     case 'origin': return 'Nullpunkt: Punkt anklicken (z. B. Gebäudeecke). Plan, Wände, Räume und Leuchten dieses Geschosses werden verschoben, so dass er 0 / 0 wird.';
     case 'furn': return 'Möbel setzen: Vorlage links unter „Möbel“ wählen, dann in den Plan klicken. Danach ziehen, R dreht um 90°, Masse rechts ändern.';

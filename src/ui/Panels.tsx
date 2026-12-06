@@ -3,7 +3,7 @@ import { store, useStore, upd, dropResults } from '../store';
 import type { Floor, LumType, Room } from '../types';
 import { fmt, num, uid } from '../util';
 import { area, inside } from '../geometry';
-import { FURN, deleteWall, updateWall, arrangeLums, calculate, deleteSelection, importLumFiles, setStandardObservers, suggestCount, updateFurniture, updateLums, updateRoom } from '../actions';
+import { FURN, furnPreset, deleteWall, updateWall, arrangeLums, calculate, deleteSelection, importLumFiles, setStandardObservers, suggestCount, updateFurniture, updateLums, updateRoom } from '../actions';
 import type { Furniture, Wall } from '../types';
 import { compile } from '../photometry';
 import Polar from './Polar';
@@ -85,16 +85,14 @@ export function Sidebar({ onEditType }: { onEditType: (t: LumType | null) => voi
           <label className="fld"><span>Achse</span><select value={ui.wallAlign} onChange={(e) => store.ui({ wallAlign: e.target.value as 'center' | 'left' | 'right' })}><option value="center">Mitte</option><option value="left">links</option><option value="right">rechts</option></select></label>
         </div>
         <div className="row2">
+          <button className={'btn sm' + (ui.tool === 'wallpick' ? ' pri' : '')} onClick={() => store.ui({ tool: 'wallpick', view: '2d' })}>Wand übernehmen</button>
           <button className={'btn sm' + (ui.tool === 'wall' ? ' pri' : '')} onClick={() => store.ui({ tool: 'wall', view: '2d' })}>Wand zeichnen</button>
           <button className={'btn sm' + (ui.tool === 'fill' ? ' pri' : '')} onClick={() => store.ui({ tool: 'fill', view: '2d' })}>Raum füllen</button>
         </div>
       </section>
       <section>
         <h3>Möbel <small className="muted">{p.furniture.filter((f) => f.floorId === ui.floorId).length} im Geschoss</small></h3>
-        <select className="furnsel" value={ui.furnKind} onChange={(e) => store.ui({ furnKind: e.target.value, tool: 'furn' })}>
-          {Object.entries(FURN).map(([k, v]) => <option key={k} value={k}>{v.name}</option>)}
-        </select>
-        <button className={'btn sm' + (ui.tool === 'furn' ? ' pri' : '')} onClick={() => store.ui({ tool: 'furn', view: '2d' })}>Möbel setzen</button>
+        <button className={'btn sm' + (ui.tool === 'furn' ? ' pri' : '')} onClick={() => store.ui({ tool: 'furn', view: '2d', sel: null })}>Möbel-Katalog …</button>
       </section>
       <section className="grow">
         <h3>Leuchten</h3>
@@ -117,6 +115,7 @@ export function Sidebar({ onEditType }: { onEditType: (t: LumType | null) => voi
 export function Props({ onEditType, quality }: { onEditType: (t: LumType | null) => void; quality: number }) {
   const { project: p, ui } = useStore();
   const sel = ui.sel;
+  if (ui.tool === 'furn' && sel?.kind !== 'furn') return <FurnCatalog />;
   if (ui.multi.length > 1) return <MultiLum ids={ui.multi} />;
   if (sel?.kind === 'room') { const r = p.rooms.find((x) => x.id === sel.id); if (r) return <RoomProps r={r} quality={quality} />; }
   if (sel?.kind === 'lum') { const l = p.lums.find((x) => x.id === sel.id); if (l) return <MultiLum ids={[l.id]} />; }
@@ -405,5 +404,59 @@ function WallProps({ w }: { w: Wall }) {
       <button className="btn danger" onClick={() => deleteWall(w.id)}>Wand löschen</button>
       <span hidden>{p.walls.length}{ui.floorId}</span>
     </div>
+  );
+}
+
+function FurnCatalog() {
+  const { ui } = useStore();
+  const cats = [...new Set(Object.values(FURN).map((f) => f.cat))];
+  const t = furnPreset(ui.furnKind), base = FURN[ui.furnKind];
+  const set = (patch: Partial<{ w: number; d: number; z0: number; z1: number; rho: number; task: boolean }>) => store.ui((u) => ({ furnOver: { ...u.furnOver, [u.furnKind]: { ...(u.furnOver[u.furnKind] || {}), ...patch } } }));
+  const changed = !!ui.furnOver[ui.furnKind] && Object.keys(ui.furnOver[ui.furnKind]).length > 0;
+  return (
+    <div className="props">
+      <h2>Möbel-Katalog</h2>
+      <p className="muted">Möbel wählen, Masse bei Bedarf anpassen, dann in den Plan klicken. Jeder Klick setzt ein Möbel. R dreht das gewählte Möbel um 90°.</p>
+      <div className="furncard sel">
+        <FurnIcon k={ui.furnKind} />
+        <div><b>{base.name}</b><small>{fmt(t.w * 100)} × {fmt(t.d * 100)} cm, Höhe {fmt(t.z1 * 100)} cm{t.task ? ', Arbeitsfläche' : ''}</small></div>
+      </div>
+      <div className="g3">
+        <NumField label="Breite" unit="cm" value={t.w * 100} min={2} onChange={(v) => set({ w: v / 100 })} />
+        <NumField label="Tiefe" unit="cm" value={t.d * 100} min={2} onChange={(v) => set({ d: v / 100 })} />
+        <NumField label="Höhe" unit="cm" value={t.z1 * 100} min={2} onChange={(v) => set({ z1: v / 100, z0: t.z0 > 0.1 && t.z1 - t.z0 < 0.1 ? v / 100 - (t.z1 - t.z0) : t.z0 })} />
+      </div>
+      <div className="g3">
+        <NumField label="Unterkante" unit="cm" value={t.z0 * 100} min={0} onChange={(v) => set({ z0: Math.min(v / 100, t.z1 - 0.01) })} />
+        <NumField label="Reflexion" unit="%" pct value={t.rho} min={0} max={95} onChange={(v) => set({ rho: v })} />
+        <label className="chk"><input type="checkbox" checked={t.task} onChange={(e) => set({ task: e.target.checked })} />Arbeitsfläche</label>
+      </div>
+      {changed && <button className="btn sm" onClick={() => store.ui((u) => { const o = { ...u.furnOver }; delete o[u.furnKind]; return { furnOver: o }; })}>Standardwerte</button>}
+      {cats.map((c) => (
+        <div key={c}>
+          <h3>{c}</h3>
+          <div className="furngrid">
+            {Object.entries(FURN).filter(([, f]) => f.cat === c).map(([k, f]) => (
+              <button key={k} className={'furncard' + (ui.furnKind === k ? ' sel' : '')} onClick={() => store.ui({ furnKind: k, tool: 'furn', sel: null })} title={f.name}>
+                <FurnIcon k={k} />
+                <div><b>{f.name}</b><small>{fmt(f.w * 100)} × {fmt(f.d * 100)} × {fmt(f.z1 * 100)}</small></div>
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** small top view of a preset */
+function FurnIcon({ k }: { k: string }) {
+  const f = FURN[k] || FURN.block, m = Math.max(f.w, f.d), w = (f.w / m) * 34, d = (f.d / m) * 34;
+  const tall = f.z1 > 1.2, slab = f.z1 - f.z0 < 0.1;
+  return (
+    <svg width="44" height="44" viewBox="0 0 44 44" aria-hidden="true">
+      <rect x={22 - w / 2} y={22 - d / 2} width={w} height={d} rx="2" fill={tall ? '#9c8a72' : '#d9ccb4'} stroke="#5c4d3a" strokeWidth="1.5" />
+      {slab && <rect x={22 - w / 2 + 3} y={22 - d / 2 + 3} width={Math.max(1, w - 6)} height={Math.max(1, d - 6)} fill="none" stroke="#5c4d3a" strokeDasharray="2 2" />}
+    </svg>
   );
 }

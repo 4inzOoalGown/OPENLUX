@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process';
 const exe = process.argv[2];
 const dwgPath = process.argv[3];
-const app = spawn(exe, ['--remote-debugging-port=9333'], { stdio: 'ignore' });
+const app = spawn(exe, ['--lp-test', '--remote-debugging-port=9333'], { stdio: 'ignore' });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let target;
 for (let i = 0; i < 40 && !target; i++) { await sleep(500); try { const l = await (await fetch('http://127.0.0.1:9333/json')).json(); target = l.find((t) => t.type === 'page'); } catch {} }

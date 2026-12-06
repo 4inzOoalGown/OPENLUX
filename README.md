@@ -16,11 +16,11 @@ Eigenständige Windows-App für Lichtberechnungen in Innenräumen: Grundriss als
 
 1. **Plan importieren**: DWG oder DXF wählen, Einheit prüfen (mm, cm, m), Layer wie Bemassung und Text ausblenden, Geschoss wählen.
 2. **Massstab** (falls nötig): zwei Punkte einer bekannten Strecke anklicken und die echte Länge eingeben. Nötig bei Plänen, die aus PDF erzeugt wurden. **Nullpunkt**: einen Punkt anklicken (z. B. Gebäudeecke), er wird 0 / 0.
-3. **Wände**: Dicke, Höhe und Achse (Mitte, links, rechts) links unter „Wände“ einstellen, mit „Wand“ (Taste W) die Wände auf dem Plan nachziehen. Der Cursor rastet an Planlinien und Wandecken ein, Shift zeichnet rechtwinklig, Doppelklick oder Enter beendet. **Raum füllen** (Taste F): in einen von Wänden umschlossenen Bereich klicken, der Raum entsteht exakt an den Wandinnenseiten mit der Wandhöhe als Raumhöhe. Freistehende Wände in einem Raum werfen Schatten.
+3. **Wand übernehmen** (Taste Q): im DWG zwischen die zwei Linien einer Wand klicken. Dicke und Verlauf werden erkannt, Ecken mit den Nachbarwänden verbunden, doppelte Wände verhindert. **Wände** von Hand: Dicke, Höhe und Achse (Mitte, links, rechts) links unter „Wände“ einstellen, mit „Wand“ (Taste W) die Wände auf dem Plan nachziehen. Der Cursor rastet an Planlinien und Wandecken ein, Shift zeichnet rechtwinklig, Doppelklick oder Enter beendet. **Einrasten** auf Endpunkt, Mitte, Schnittpunkt, Linie, Lot und beide Wandseiten, sonst in 15°-Schritten. **Masse tippen**: `4.5` und Enter (Länge in Mausrichtung), `4.5<90` (Länge und Winkel, Tab wechselt zum Winkel), `6x4` beim Rechteck, `2;3` für Koordinaten. **Raum füllen** (Taste F): in einen von Wänden umschlossenen Bereich klicken, der Raum entsteht exakt an den Wandinnenseiten mit der Wandhöhe als Raumhöhe. Freistehende Wände in einem Raum werfen Schatten.
 4. **Räume** ohne Wände: mit „Raum zeichnen“ Ecken anklicken (rastet an Endpunkten der Planlinien ein, Shift = rechtwinklig) oder mit „Rechteck“ aufziehen. Beliebige Raumformen, auch L- und U-Formen, sind möglich. Eckpunkte eines gewählten Raums lassen sich ziehen.
 5. **Raumdaten**: Raumhöhe, Nutzebene, Randzone, Reflexionsgrade, Wartungsfaktor, Anforderung Ēm und U0.
-6. **Möblierung**: Vorlage links unter „Möbel“ wählen (Schreibtisch, Besprechungstisch, Werkbank, Schrank, Sideboard, Regal, Stellwand, Stuhl, Quader) und in den Plan klicken. Ziehen verschiebt, R dreht, Masse, Höhen und Reflexionsgrad rechts. Tischplatten werden als Arbeitsflächen bewertet.
-7. **Leuchten**: Die **Leuchtenbibliothek** sammelt Herstellerdaten dauerhaft auf diesem PC für alle Projekte. LDT, IES, ZIP-Pakete oder ganze Ordner hinzufügen oder ins Fenster ziehen, mit Suche, Herstellerfilter, Lichtverteilungskurve und Links zu den Download-Seiten von Zumtobel, Regent, Ribag, Trilux und weiteren. „LDT/IES laden“ (mehrere Dateien möglich) oder „Eingeben …“ (Lichtstrom, Leistung, Masse und Lichtverteilung als Typ oder als Tabelle in cd/klm aus dem Datenblatt). Im Raum „Anzahl vorschlagen“ und „Anordnen“, oder einzeln mit „Leuchte setzen“. Leuchten ziehen, R dreht um 90°, Pfeiltasten schieben, Entf löscht.
+6. **Möblierung**: „Möbel-Katalog“ öffnet rechts 30 Vorlagen mit Standardmassen in den Gruppen Büro, Schule, Küche und Aufenthalt, Werkstatt und Labor, Empfang und Verkauf. Breite, Tiefe, Höhe vor dem Setzen anpassen, dann in den Plan klicken. Ziehen verschiebt, R dreht, Masse, Höhen und Reflexionsgrad rechts. Tischplatten werden als Arbeitsflächen bewertet.
+7. **Leuchten**: Die **Leuchtenbibliothek** sammelt Herstellerdaten dauerhaft auf diesem PC für alle Projekte. LDT, IES, ZIP-Pakete oder ganze Ordner hinzufügen oder ins Fenster ziehen, dazu 20 generische Leuchtenarten mit typischen Datenblattwerten (Panels, Langfeld, Pendel direkt/indirekt, Downlights 15° bis 100°, Strahler, Feuchtraum, Hallenstrahler bis 30 000 lm), mit Suche, Herstellerfilter, Lichtverteilungskurve und Links zu den Download-Seiten von Zumtobel, Regent, Ribag, Trilux und weiteren. „LDT/IES laden“ (mehrere Dateien möglich) oder „Eingeben …“ (Lichtstrom, Leistung, Masse und Lichtverteilung als Typ oder als Tabelle in cd/klm aus dem Datenblatt). Im Raum „Anzahl vorschlagen“ und „Anordnen“, oder einzeln mit „Leuchte setzen“. Leuchten ziehen, R dreht um 90°, Pfeiltasten schieben, Entf löscht.
 8. **Berechnen**: rechnet alle Räume des Geschosses parallel.
 9. **UGR-Blendung**: Grenzwert UGR_L pro Raum (Büro 19). Ohne eigene Beobachter rechnet die App an jeder Wandmitte (0.6 m im Raum, Augenhöhe 1.2 m, Blick in den Raum). Eigene Standorte setzt das Werkzeug „UGR-Beobachter“, Augenhöhe und Blickrichtung lassen sich beim Raum ändern.
 10. **Ergebnisse**: Falschfarben und Rasterwerte im Plan, Kennwerte und Flächentabelle rechts, 3D-Ansicht (mit Falschfarben oder als Leuchtdichte-Bild), **Bericht (PDF)** und **CSV**.
@@ -51,6 +51,8 @@ Geprüft mit `npm test`:
 | Raum aus Wänden, Rechteck 6 × 4 m, Wand 20 cm | 22.040 m² (exakt) |
 | Raum aus Wänden, L-Form | 47.040 m², 6 Ecken (exakt) |
 | Offene Wand mit Lücke | kein Raum (richtig erkannt) |
+| Wand übernehmen aus Doppellinien (30 cm und 12 cm) | Räume 36.480 m² und 22.912 m² (exakt) |
+| Generische Leuchten: Lichtstrom, Halbwertswinkel | exakt wie angegeben |
 
 ## Grenzen
 
@@ -62,6 +64,7 @@ Räume mit senkrechten Wänden und ebener Decke, Möbel als Quader (keine Tischb
 npm install
 npm run app      # bauen und mit Electron starten
 npm test         # Rechenkern prüfen
+node tests/app-check.mjs <exe>   # Prüfung der App im unsichtbaren Testmodus (--lp-test)
 npm run dist     # Setup.exe nach %LOCALAPPDATA%\Lichtplaner-build bauen
 npm run icon     # Programmsymbol neu zeichnen
 ```
@@ -76,4 +79,8 @@ GPL-3.0-or-later, siehe [LICENSE](LICENSE). Der mitgelieferte DWG-Leser LibreDWG
 
 ![Leuchtdichte aus der Radiosity](docs/3-3d-leuchtdichte.png)
 
-![Leuchtenbibliothek mit Herstellerlinks](docs/4-bibliothek.png)
+![Wand übernehmen aus dem Plan](docs/5-wand-uebernommen.png)
+
+![Möbel-Katalog](docs/7-moebel-katalog.png)
+
+![Leuchtenbibliothek mit generischen Leuchten](docs/8-bibliothek-generisch.png)

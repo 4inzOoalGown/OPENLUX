@@ -1,5 +1,6 @@
 import { calcRoom, guthIndex } from '../src/calc/engine';
-import { manualPhot, parseLDT, compile } from '../src/photometry';
+import { manualPhot, parseLDT, compile, genericCatalog } from '../src/photometry';
+import { SegIndex, findSnap, parseDim } from '../src/ui/snap';
 import { regionFromWalls, area as polyArea2 } from '../src/geometry';
 import type { LumType, Room } from '../src/types';
 
@@ -153,6 +154,35 @@ check('Guth-Index im Blickzentrum', guthIndex(0, 0), 1, 0.001);
   const open = regionFromWalls([{ x1: 0, y1: 0, x2: 6, y2: 0, t: 0.2 }, { x1: 6, y1: 0, x2: 6, y2: 4, t: 0.2 }, { x1: 6, y1: 4, x2: 0, y2: 4, t: 0.2 }, { x1: 0, y1: 4, x2: 0, y2: 1, t: 0.2 }], 3, 2);
   console.log(`${open === null ? 'OK  ' : 'FAIL'} Offene Wand (Lücke 1 m) ergibt keinen Raum`);
   if (open !== null) fails++;
+}
+
+// 10) generic catalogue: flux and beam angle as declared
+{
+  const cat = genericCatalog();
+  let worst = 0;
+  for (const t of cat) worst = Math.max(worst, Math.abs(compile(t.phot).flux - t.flux) / t.flux * 100);
+  console.log(`${worst < 0.5 ? 'OK  ' : 'FAIL'} Leuchtenkatalog: ${cat.length} Leuchten, Lichtstrom höchstens ${worst.toFixed(2)} % neben der Angabe`);
+  if (worst >= 0.5) fails++;
+  const dl = compile(cat.find((t) => t.id === 'gen-dl-3000-60')!.phot);
+  check('Downlight 60°: Lichtstärke bei 30° = halber Spitzenwert', dl.I(0, 30) / dl.I(0, 0), 0.5, 1);
+}
+
+// 11) snapping and typed dimensions
+{
+  const idx = new SegIndex([0, 0, 4, 0, 2, -1, 2, 3, 4, 0, 4, 3]);
+  const e = findSnap(idx, 3.97, 0.03, 0.1, null, false), x = findSnap(idx, 2.03, 0.02, 0.1, null, false);
+  const l = findSnap(idx, 3.0, 1.03, 0.1, [1, 1], false), o = findSnap(idx, 1.5, 0.05, 0.1, null, false);
+  const ok = e.kind === 'Endpunkt' && e.w[0] === 4 && x.kind === 'Schnittpunkt' && Math.abs(x.w[0] - 2) < 1e-9 && Math.abs(x.w[1]) < 1e-9 && o.kind === 'Auf Linie' && Math.abs(o.w[1]) < 1e-9;
+  console.log(`${ok ? 'OK  ' : 'FAIL'} Fangpunkte: ${e.kind} ${e.w}, ${x.kind} ${x.w}, ${o.kind} ${o.w.map((v) => v.toFixed(2))}, Nähe Lot: ${l.kind}`);
+  if (!ok) fails++;
+  const a = findSnap(null, 3.0, 0.05, 0.1, [0, 0], false);
+  const okA = a.kind === 'Winkel' && a.ang === 0 && a.w[1] === 0;
+  console.log(`${okA ? 'OK  ' : 'FAIL'} Winkelraster 15°: ${a.ang}° bei ${a.w}`);
+  if (!okA) fails++;
+  const d1 = parseDim('3,25'), d2 = parseDim('4.5<90'), d3 = parseDim('6x4'), d4 = parseDim('2;3');
+  const okD = d1?.len === 3.25 && d2?.len === 4.5 && d2?.ang === 90 && d3?.w === 6 && d3?.h === 4 && d4?.x === 2 && d4?.y === 3;
+  console.log(`${okD ? 'OK  ' : 'FAIL'} Masseingabe: 3,25 / 4.5<90 / 6x4 / 2;3 richtig gelesen`);
+  if (!okD) fails++;
 }
 
 function cross(a: number[], b: number[]): [number, number, number] { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }

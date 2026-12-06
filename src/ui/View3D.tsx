@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { useStore } from '../store';
-import { ccw, bbox } from '../geometry';
+import { ccw, bbox, wallEndExt } from '../geometry';
 import { falseColor } from '../util';
 
 /** Dollhouse view: walls face inwards, so the walls nearest to the camera are culled. */
@@ -107,11 +107,13 @@ export default function View3D() {
       }
     }
     // walls drawn on the plan (transparent, so the rooms stay visible)
-    for (const w of p.walls.filter((q) => q.floorId === floor.id)) {
-      const len = Math.hypot(w.x2 - w.x1, w.y2 - w.y1); if (len < 0.01) continue;
+    const fw = p.walls.filter((q) => q.floorId === floor.id);
+    for (const w of fw) {
+      const len0 = Math.hypot(w.x2 - w.x1, w.y2 - w.y1); if (len0 < 0.01) continue;
+      const [e1, e2] = wallEndExt(w, fw), len = len0 + e1 + e2, sh = (e2 - e1) / 2, ux = (w.x2 - w.x1) / len0, uy = (w.y2 - w.y1) / len0;
       const geo = new THREE.BoxGeometry(len, w.t, w.h);
       const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: 0xd8d4cc, transparent: true, opacity: 0.35, depthWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
-      m.position.set((w.x1 + w.x2) / 2, (w.y1 + w.y2) / 2, w.h / 2); m.rotation.z = Math.atan2(w.y2 - w.y1, w.x2 - w.x1);
+      m.position.set((w.x1 + w.x2) / 2 + ux * sh, (w.y1 + w.y2) / 2 + uy * sh, w.h / 2); m.rotation.z = Math.atan2(w.y2 - w.y1, w.x2 - w.x1);
       c.group.add(m);
       const ed = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: 0x5b5f66 }));
       ed.position.copy(m.position); ed.rotation.copy(m.rotation); c.group.add(ed);
