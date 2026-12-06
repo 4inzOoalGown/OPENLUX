@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { store, useStore } from '../store';
 import type { Project, Room, Underlay, V2 } from '../types';
 import { bbox, inside, labelPoint, distToSeg } from '../geometry';
-import { addObserver, createRoom, placeLum, roomAt, updateLums, deleteSelection } from '../actions';
+import { addFurniture, addObserver, createRoom, placeLum, roomAt, updateFurniture, updateLums, deleteSelection } from '../actions';
 import { falseColor, fmt } from '../util';
 
 type View = { s: number; ox: number; oy: number };
@@ -70,7 +70,7 @@ export default function PlanView({ onScale }: { onScale: (a: V2, b: V2) => void 
   const [view, setView] = useState<View>({ s: 40, ox: 80, oy: 600 });
   const [draft, setDraft] = useState<V2[]>([]);
   const [hover, setHover] = useState<{ w: V2; snap: boolean } | null>(null);
-  const drag = useRef<null | { kind: 'pan' | 'lum' | 'vertex' | 'rect'; sx: number; sy: number; v0: View; w0: V2; ids?: string[]; orig?: Map<string, V2>; room?: string; vi?: number; moved?: boolean }>(null);
+  const drag = useRef<null | { kind: 'pan' | 'lum' | 'furn' | 'vertex' | 'rect'; sx: number; sy: number; v0: View; w0: V2; ids?: string[]; orig?: Map<string, V2>; room?: string; vi?: number; moved?: boolean }>(null);
   const viewRef = useRef(view); viewRef.current = view;
   const bgRef = useRef<{ key: string; cv: HTMLCanvasElement } | null>(null);
 
@@ -78,6 +78,7 @@ export default function PlanView({ onScale }: { onScale: (a: V2, b: V2) => void 
   const unders = p.underlays.filter((u) => u.floorId === floorId && u.visible);
   const rooms = p.rooms.filter((r) => r.floorId === floorId);
   const lums = p.lums.filter((l) => l.floorId === floorId);
+  const furn = p.furniture.filter((f) => f.floorId === floorId);
 
   // snap index
   const snapRef = useRef<{ key: string; idx: SnapIndex } | null>(null);
@@ -168,6 +169,23 @@ export default function PlanView({ onScale }: { onScale: (a: V2, b: V2) => void 
             g.strokeText(fmt(val), sx, sy + 4); g.fillText(fmt(val), sx, sy + 4);
           }
         }
+      }
+    }
+    // furniture
+    const taskById = new Map<string, { Em: number; U0: number; pts: [number, number, number][] }>();
+    rooms.forEach((r) => p.results[r.id]?.tasks?.forEach((t) => taskById.set(t.id, t)));
+    for (const f of furn) {
+      const sel = ui.sel?.kind === 'furn' && ui.sel.id === f.id, tr = taskById.get(f.id);
+      W2(() => {
+        g.translate(f.x, f.y); g.rotate(f.rot * Math.PI / 180);
+        g.fillStyle = f.z1 > 1.2 ? 'rgba(120,104,84,0.55)' : 'rgba(176,156,128,0.45)';
+        g.strokeStyle = sel ? '#1b5ac2' : '#5c4d3a'; g.lineWidth = (sel ? 3 : 1.2) / v.s;
+        g.beginPath(); g.rect(-f.w / 2, -f.d / 2, f.w, f.d); g.fill(); g.stroke();
+        if (f.task) { g.setLineDash([4 / v.s, 3 / v.s]); g.strokeStyle = '#5c4d3a'; g.lineWidth = 1 / v.s; g.strokeRect(-f.w / 2 + 0.05, -f.d / 2 + 0.05, f.w - 0.1, f.d - 0.1); g.setLineDash([]); }
+      });
+      if (tr && ui.showValues && f.w * v.s > 50) {
+        const [sx, sy] = toS(f.x, f.y, v), t = `Ē ${fmt(tr.Em)} lx`;
+        g.font = '600 11px Segoe UI, sans-serif'; g.textAlign = 'center'; g.lineWidth = 3; g.strokeStyle = 'rgba(255,255,255,.9)'; g.strokeText(t, sx, sy + 4); g.fillStyle = '#15171a'; g.fillText(t, sx, sy + 4);
       }
     }
     // luminaires
@@ -267,6 +285,15 @@ export default function PlanView({ onScale }: { onScale: (a: V2, b: V2) => void 
     return null;
   };
 
+  const hitFurn = (w: V2) => {
+    for (let i = furn.length - 1; i >= 0; i--) {
+      const f = furn[i], c = Math.cos(-f.rot * Math.PI / 180), s = Math.sin(-f.rot * Math.PI / 180), dx = w[0] - f.x, dy = w[1] - f.y;
+      const u = dx * c - dy * s, vv = dx * s + dy * c, m = 4 / view.s;
+      if (Math.abs(u) <= f.w / 2 + m && Math.abs(vv) <= f.d / 2 + m) return f;
+    }
+    return null;
+  };
+
   const onDown = (e: React.MouseEvent) => {
     const el = cv.current!; const r = el.getBoundingClientRect(); const sx = e.clientX - r.left, sy = e.clientY - r.top;
     const raw = toW(sx, sy);
@@ -291,6 +318,7 @@ export default function PlanView({ onScale }: { onScale: (a: V2, b: V2) => void 
     if (tool === 'rect') { const { w } = pick(sx, sy, raw, false); drag.current = { kind: 'rect', sx, sy, v0: view, w0: w }; return; }
     if (tool === 'lum') { const { w } = pick(sx, sy, raw, false); placeLum(w[0], w[1]); return; }
     if (tool === 'obs') { addObserver(Math.round(raw[0] * 100) / 100, Math.round(raw[1] * 100) / 100); return; }
+    if (tool === 'furn') { const { w } = pick(sx, sy, raw, false); addFurniture(w[0], w[1]); return; }
     // select tool
     if (ui.sel?.kind === 'room') {
       const rm = rooms.find((x) => x.id === ui.sel!.id);
@@ -308,6 +336,12 @@ export default function PlanView({ onScale }: { onScale: (a: V2, b: V2) => void 
       const ids = ui.multi.includes(l.id) ? ui.multi : [l.id];
       if (!ui.multi.includes(l.id)) store.ui({ sel: { kind: 'lum', id: l.id }, multi: [] });
       drag.current = { kind: 'lum', sx, sy, v0: view, w0: raw, ids, orig: new Map(lums.filter((x) => ids.includes(x.id)).map((x) => [x.id, [x.x, x.y] as V2])), moved: false };
+      return;
+    }
+    const fu = hitFurn(raw);
+    if (fu) {
+      store.ui({ sel: { kind: 'furn', id: fu.id }, multi: [] });
+      drag.current = { kind: 'furn', sx, sy, v0: view, w0: raw, ids: [fu.id], orig: new Map([[fu.id, [fu.x, fu.y] as V2]]), moved: false };
       return;
     }
     const rm = roomAt(p, floorId, raw[0], raw[1]);
@@ -329,6 +363,15 @@ export default function PlanView({ onScale }: { onScale: (a: V2, b: V2) => void 
       else { dx = Math.round(dx * 100) / 100; dy = Math.round(dy * 100) / 100; }
       if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
       updateLums(d.ids!, (l) => { const o = d.orig!.get(l.id)!; return { x: o[0] + dx, y: o[1] + dy }; }, false);
+      return;
+    }
+    if (d?.kind === 'furn' && d.orig) {
+      if (!d.moved && Math.hypot(sx - d.sx, sy - d.sy) < 4) return;
+      if (!d.moved) { store.edit((q) => q); d.moved = true; }
+      let dx = Math.round((raw[0] - d.w0[0]) * 100) / 100, dy = Math.round((raw[1] - d.w0[1]) * 100) / 100;
+      if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
+      const o = d.orig.get(d.ids![0])!;
+      updateFurniture(d.ids!, { x: o[0] + dx, y: o[1] + dy }, false);
       return;
     }
     if (d?.kind === 'vertex') {
@@ -362,6 +405,13 @@ export default function PlanView({ onScale }: { onScale: (a: V2, b: V2) => void 
     else if (e.key === 'Enter' && ui.tool === 'room' && draft.length >= 3) { createRoom(draft); setDraft([]); }
     else if (e.key === 'Backspace' && draft.length) { setDraft(draft.slice(0, -1)); }
     else if (e.key === 'Delete') deleteSelection();
+    else if ((e.key === 'r' || e.key === 'R') && ui.sel?.kind === 'furn') updateFurniture([ui.sel.id], (f) => ({ rot: (f.rot + 90) % 360 }));
+    else if (e.key.startsWith('Arrow') && ui.sel?.kind === 'furn') {
+      e.preventDefault();
+      const st = e.shiftKey ? 0.5 : 0.05;
+      const dx = e.key === 'ArrowLeft' ? -st : e.key === 'ArrowRight' ? st : 0, dy = e.key === 'ArrowDown' ? -st : e.key === 'ArrowUp' ? st : 0;
+      updateFurniture([ui.sel.id], (f) => ({ x: f.x + dx, y: f.y + dy }));
+    }
     else if ((e.key === 'r' || e.key === 'R') && (ui.multi.length || ui.sel?.kind === 'lum')) {
       const ids = ui.multi.length ? ui.multi : [ui.sel!.id];
       updateLums(ids, (l) => ({ rot: (l.rot + 90) % 360 }));
@@ -393,9 +443,10 @@ function hint(tool: string, n: number) {
     case 'room': return n < 3 ? 'Raum zeichnen: Ecken anklicken (fängt an Planlinien). Shift = rechtwinklig. Rücktaste = letzten Punkt löschen.' : 'Ersten Punkt anklicken, Doppelklick oder Enter schliesst den Raum. Esc bricht ab.';
     case 'rect': return 'Rechteckraum: erste Ecke drücken, zur Gegenecke ziehen, loslassen.';
     case 'lum': return 'Leuchte setzen: in den Raum klicken. Typ links in der Leuchtenliste wählen.';
+    case 'furn': return 'Möbel setzen: Vorlage links unter „Möbel“ wählen, dann in den Plan klicken. Danach ziehen, R dreht um 90°, Masse rechts ändern.';
     case 'obs': return 'UGR-Beobachter: Standort im Raum anklicken. Blickrichtung zeigt zur Raummitte und lässt sich rechts beim Raum ändern.';
     case 'scale': return n === 0 ? 'Massstab: ersten Punkt einer bekannten Strecke anklicken.' : 'Zweiten Punkt anklicken, dann die echte Länge eingeben.';
-    default: return 'Auswahl: Raum oder Leuchte anklicken. Leuchten ziehen, Shift+Klick für Mehrfachauswahl, R dreht, Pfeiltasten schieben, Entf löscht. Ziehen auf leerer Fläche oder rechte Maustaste verschiebt die Ansicht, Mausrad zoomt.';
+    default: return 'Auswahl: Raum, Möbel oder Leuchte anklicken. Leuchten ziehen, Shift+Klick für Mehrfachauswahl, R dreht, Pfeiltasten schieben, Entf löscht. Ziehen auf leerer Fläche oder rechte Maustaste verschiebt die Ansicht, Mausrad zoomt.';
   }
 }
 export { distToSeg, inside };

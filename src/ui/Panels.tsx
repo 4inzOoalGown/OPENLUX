@@ -3,7 +3,8 @@ import { store, useStore, upd, dropResults } from '../store';
 import type { Floor, LumType, Room } from '../types';
 import { fmt, num, uid } from '../util';
 import { area, inside } from '../geometry';
-import { arrangeLums, calculate, deleteSelection, importLumFiles, setStandardObservers, suggestCount, updateLums, updateRoom } from '../actions';
+import { FURN, arrangeLums, calculate, deleteSelection, importLumFiles, setStandardObservers, suggestCount, updateFurniture, updateLums, updateRoom } from '../actions';
+import type { Furniture } from '../types';
 import { compile } from '../photometry';
 import Polar from './Polar';
 
@@ -76,6 +77,13 @@ export function Sidebar({ onEditType }: { onEditType: (t: LumType | null) => voi
           );
         })}
       </section>
+      <section>
+        <h3>Möbel <small className="muted">{p.furniture.filter((f) => f.floorId === ui.floorId).length} im Geschoss</small></h3>
+        <select className="furnsel" value={ui.furnKind} onChange={(e) => store.ui({ furnKind: e.target.value, tool: 'furn' })}>
+          {Object.entries(FURN).map(([k, v]) => <option key={k} value={k}>{v.name}</option>)}
+        </select>
+        <button className={'btn sm' + (ui.tool === 'furn' ? ' pri' : '')} onClick={() => store.ui({ tool: 'furn', view: '2d' })}>Möbel setzen</button>
+      </section>
       <section className="grow">
         <h3>Leuchten</h3>
         <div className="row2"><button className="btn sm" onClick={importLumFiles}>LDT/IES laden</button><button className="btn sm" onClick={() => onEditType(null)}>Eingeben …</button></div>
@@ -101,6 +109,7 @@ export function Props({ onEditType, quality }: { onEditType: (t: LumType | null)
   if (sel?.kind === 'room') { const r = p.rooms.find((x) => x.id === sel.id); if (r) return <RoomProps r={r} quality={quality} />; }
   if (sel?.kind === 'lum') { const l = p.lums.find((x) => x.id === sel.id); if (l) return <MultiLum ids={[l.id]} />; }
   if (sel?.kind === 'type') { const t = p.types.find((x) => x.id === sel.id); if (t) return <TypeProps t={t} onEdit={onEditType} />; }
+  if (sel?.kind === 'furn') { const f = p.furniture.find((x) => x.id === sel.id); if (f) return <FurnProps f={f} />; }
   if (sel?.kind === 'underlay') {
     const u = p.underlays.find((x) => x.id === sel.id);
     if (u) return (
@@ -254,6 +263,10 @@ function RoomProps({ r, quality }: { r: Room; quality: number }) {
             <table className="tbl"><thead><tr><th>Beobachter</th><th>Augenhöhe</th><th>Blick</th><th>Lb cd/m²</th><th>UGR</th></tr></thead>
               <tbody>{res.ugr.map((u, i) => <tr key={i}><td>{i + 1} ({fmt(u.x, 1)} / {fmt(u.y, 1)})</td><td>{fmt(u.h, 2)} m</td><td>{fmt(u.dir)}°</td><td>{fmt(u.Lb, 1)}</td><td className={u.ugr != null && u.ugr > lim ? 'bad' : 'ok'}>{u.ugr == null ? '< 10' : fmt(u.ugr, 1)}</td></tr>)}</tbody></table>
           )}
+          {res.tasks && res.tasks.length > 0 && (
+            <table className="tbl"><thead><tr><th>Arbeitsfläche</th><th>Ē</th><th>Emin</th><th>U0</th></tr></thead>
+              <tbody>{res.tasks.map((t) => <tr key={t.id} onClick={() => store.ui({ sel: { kind: 'furn', id: t.id } })} style={{ cursor: 'pointer' }}><td>{t.name}</td><td className={t.Em >= r.targetEm ? 'ok' : 'bad'}>{fmt(t.Em)} lx</td><td>{fmt(t.Emin)} lx</td><td className={t.U0 >= r.targetU0 ? 'ok' : 'bad'}>{fmt(t.U0, 2)}</td></tr>)}</tbody></table>
+          )}
           <table className="tbl"><thead><tr><th>Fläche</th><th>ρ</th><th>Ē</th><th>Emin</th><th>Emax</th><th>L̄</th></tr></thead>
             <tbody>{res.surfaces.map((s) => <tr key={s.name}><td>{s.name}</td><td>{fmt(s.rho * 100)} %</td><td>{fmt(s.E)}</td><td>{fmt(s.Emin)}</td><td>{fmt(s.Emax)}</td><td>{fmt(s.L, 1)}</td></tr>)}</tbody></table>
           <p className="muted">Raster {res.grid.xs.length} × {res.grid.ys.length} (p = {fmt(res.p, 2)} m), Direktanteil {fmt(res.dirShare * 100)} %, Lichtstrombilanz {fmt(res.balance * 100, 1)} %, {res.patches} Flächenelemente, {fmt(res.seconds, 1)} s.</p>
@@ -322,3 +335,42 @@ function TypeProps({ t, onEdit }: { t: LumType; onEdit: (t: LumType | null) => v
 }
 
 const roomsUsing = (q: ReturnType<typeof store.get>['project'], tid: string) => q.rooms.filter((r) => q.lums.some((l) => l.typeId === tid && l.floorId === r.floorId && inside(r.poly, l.x, l.y))).map((r) => r.id);
+
+function FurnProps({ f }: { f: Furniture }) {
+  const { project: p } = useStore();
+  const res = Object.values(p.results).flatMap((r) => r.tasks || []).find((t) => t.id === f.id);
+  const up = (patch: Partial<Furniture>) => updateFurniture([f.id], patch);
+  return (
+    <div className="props">
+      <h2>Möbel</h2>
+      <TextField label="Bezeichnung" value={f.name} onChange={(v) => up({ name: v })} />
+      <div className="g3">
+        <NumField label="Breite (x)" unit="m" value={f.w} min={0.05} onChange={(v) => up({ w: v })} />
+        <NumField label="Tiefe (y)" unit="m" value={f.d} min={0.02} onChange={(v) => up({ d: v })} />
+        <NumField label="Drehung" unit="°" value={f.rot} onChange={(v) => up({ rot: ((v % 360) + 360) % 360 })} />
+      </div>
+      <div className="g3">
+        <NumField label="Unterkante" unit="m" value={f.z0} min={0} onChange={(v) => up({ z0: Math.min(v, f.z1 - 0.01) })} />
+        <NumField label="Oberkante" unit="m" value={f.z1} min={0.02} onChange={(v) => up({ z1: Math.max(v, f.z0 + 0.01) })} />
+        <NumField label="Reflexion" unit="%" pct value={f.rho} min={0} max={95} onChange={(v) => up({ rho: v })} />
+      </div>
+      <div className="g3">
+        <NumField label="x" unit="m" value={f.x} onChange={(v) => up({ x: v })} />
+        <NumField label="y" unit="m" value={f.y} onChange={(v) => up({ y: v })} />
+        <span />
+      </div>
+      <label className="chk"><input type="checkbox" checked={f.task} onChange={(e) => up({ task: e.target.checked })} />Oberfläche als Arbeitsfläche bewerten</label>
+      <p className="muted">Ein Tisch ist eine dünne Platte auf Tischhöhe, darunter fällt Licht durch. Schränke und Regale stehen als Block ab Boden. Möbel werfen Schatten und reflektieren Licht in der Berechnung.</p>
+      {res && (
+        <div className="kpi">
+          <div><span>Ē Arbeitsfläche</span><b>{fmt(res.Em)} lx</b></div>
+          <div><span>Emin</span><b>{fmt(res.Emin)} lx</b></div>
+          <div><span>Emax</span><b>{fmt(res.Emax)} lx</b></div>
+          <div><span>U0</span><b>{fmt(res.U0, 2)}</b></div>
+        </div>
+      )}
+      <p className="muted">Ziehen verschiebt, R dreht um 90°, Pfeiltasten schieben 5 cm, Entf löscht.</p>
+      <button className="btn danger" onClick={deleteSelection}>Möbel löschen</button>
+    </div>
+  );
+}

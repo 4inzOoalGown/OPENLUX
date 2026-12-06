@@ -15,6 +15,7 @@ const TOOLS: { id: Tool; label: string; key: string }[] = [
   { id: 'room', label: 'Raum zeichnen', key: 'P' },
   { id: 'rect', label: 'Rechteck', key: 'G' },
   { id: 'lum', label: 'Leuchte setzen', key: 'L' },
+  { id: 'furn', label: 'Möbel', key: 'M' },
   { id: 'obs', label: 'UGR-Beobachter', key: 'U' },
   { id: 'scale', label: 'Massstab', key: '' },
 ];

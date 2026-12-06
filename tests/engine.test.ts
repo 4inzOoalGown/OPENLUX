@@ -1,4 +1,4 @@
-import { calcRoom, guthIndex } from '../src/calc/engine';
+﻿import { calcRoom, guthIndex } from '../src/calc/engine';
 import { manualPhot, parseLDT, compile } from '../src/photometry';
 import type { LumType, Room } from '../src/types';
 
@@ -98,6 +98,41 @@ check('Guth-Index im Blickzentrum', guthIndex(0, 0), 1, 0.001);
   const ok2 = back.ugr![0].ugr === null && back.ugr![0].n === 0;
   console.log(`${ok2 ? 'OK  ' : 'FAIL'} UGR Leuchte hinter dem Beobachter zählt nicht`);
   if (!ok2) fails++;
+}
+
+// 8) furniture: shadow under a table, task area on its top, energy conservation with furniture
+{
+  const t = type('d', 2000, 'deep');
+  const desk = { id: 'desk', floorId: 'f', kind: 'desk', name: 'Tisch', x: 2, y: 2, w: 1.6, d: 0.8, z0: 0.72, z1: 0.75, rot: 0, rho: 0.5, task: true };
+  const res = calcRoom({ room: room([[0, 0], [4, 0], [4, 4], [0, 4]], { workplane: 0.5, border: 0 }), lums: [{ x: 2, y: 2, z: 2.95, rot: 0, typeId: 'd' }], types: [t], quality: 1, furniture: [desk] });
+  const gx = res.grid.xs, gy = res.grid.ys;
+  let under = -1;
+  gy.forEach((y, j) => gx.forEach((x, i) => { if (Math.abs(x - 2) < 0.5 && Math.abs(y - 2) < 0.3) under = Math.max(under, res.grid.vals[j * gx.length + i] ?? -1); }));
+  const ok1 = under === 0;
+  console.log(`${ok1 ? 'OK  ' : 'FAIL'} Schatten unter dem Tisch ohne Reflexion: ${under.toFixed(3)} lx (Soll 0)`);
+  if (!ok1) fails++;
+  const I0 = 2000 * 4 / (2 * Math.PI), h = 2.95 - 0.75;
+  let dev = 0;
+  for (const [x, y, e] of res.tasks![0].pts) { const r = Math.hypot(x - 2, y - 2, h); const want = I0 * Math.pow(h / r, 4) / (r * r); dev = Math.max(dev, Math.abs(e - want) / want * 100); }
+  const ok2 = dev < 0.3 && res.tasks![0].n > 0;
+  console.log(`${ok2 ? 'OK  ' : 'FAIL'} Arbeitsfläche Tischplatte gegen Handrechnung: ${res.tasks![0].n} Punkte, grösste Abweichung ${dev.toFixed(3)} %`);
+  if (!ok2) fails++;
+  check('Lichtstrombilanz mit Möbeln', res.balance, 1, 1);
+}
+{
+  const t = type('p', 3600, 'lambert', 0.6, 0.6);
+  const rho = 0.5;
+  const furn = [
+    { id: 'a', floorId: 'f', kind: 'desk', name: 'Tisch', x: 2.5, y: 2, w: 1.6, d: 0.8, z0: 0.72, z1: 0.75, rot: 0, rho, task: true },
+    { id: 'b', floorId: 'f', kind: 'cab', name: 'Schrank', x: 6, y: 0.3, w: 0.8, d: 0.42, z0: 0, z1: 2, rot: 0, rho, task: false },
+    { id: 'c', floorId: 'f', kind: 'wall', name: 'Stellwand', x: 4, y: 4, w: 1.6, d: 0.05, z0: 0, z1: 1.5, rot: 30, rho, task: false },
+  ];
+  const lums = [[2, 1.5], [6, 1.5], [2, 4.5], [6, 4.5]];
+  const res = calcRoom({ room: room([[0, 0], [8, 0], [8, 6], [0, 6]], { rc: rho, rw: rho, rf: rho }), lums: lums.map(([x, y]) => ({ x, y, z: 2.95, rot: 0, typeId: 'p' })), types: [t], quality: 1, furniture: furn });
+  let absorbed = 0;
+  res.patchOut!.forEach((q) => { const a = Math.hypot(...cross(q.du, q.dv)); absorbed += (1 - rho) * q.L * Math.PI / rho * a; });
+  check('Energieerhaltung mit Möbeln (absorbiert = abgegeben)', absorbed, lums.length * 3600, 2);
+  console.log(`     Tisch: Ēm ${res.tasks![0].Em.toFixed(0)} lx, U0 ${res.tasks![0].U0.toFixed(2)}, ${res.patches} Patches, ${res.seconds.toFixed(2)} s`);
 }
 
 function cross(a: number[], b: number[]): [number, number, number] { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }

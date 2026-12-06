@@ -9,3 +9,5 @@ elektroplaner-toolbox/
 beleuchtungsplaner/
 schema-generator/
 lichtberechnung/
+Installer/
+build/*.exe

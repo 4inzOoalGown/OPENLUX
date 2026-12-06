@@ -94,3 +94,4 @@ small.bad,b.bad,.bad{color:var(--bad)}
 
 .tbl.obs td{padding:2px 4px}
 .tbl.obs .fld input{height:28px}
+.furnsel{height:30px;border:1px solid var(--line);border-radius:5px;background:#fff;margin-bottom:4px;width:100%}

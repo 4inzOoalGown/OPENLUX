@@ -1,5 +1,5 @@
 import { store, serialize, deserialize, newProject, dropResults, upd } from './store';
-import type { Lum, LumType, Project, Room, RoomResult, Underlay, V2 } from './types';
+import type { Furniture, Lum, LumType, Project, Room, RoomResult, Underlay, V2 } from './types';
 import { bbox, ccw, distToPoly, inside, labelPoint, standardObservers } from './geometry';
 import { parseLumFile, compile } from './photometry';
 import { decodeText, uid } from './util';
@@ -15,6 +15,8 @@ declare global {
       printPdf(o: { html: string; defaultName?: string }): Promise<string | null>;
       setTitle(t: string): Promise<void>;
       confirm(o: { message: string; detail?: string; buttons?: string[] }): Promise<number>;
+      initialFile(): Promise<string | null>;
+      onOpenPath(cb: (p: string) => void): void;
     };
   }
 }
@@ -165,6 +167,7 @@ export function deleteSelection() {
     store.ui({ sel: null, multi: [], status: `${ids.length} Leuchte(n) gelöscht` });
     return;
   }
+  if (sel?.kind === 'furn') { deleteFurniture(sel.id); return; }
   if (sel?.kind === 'room') {
     store.edit((p) => {
       const r = p.rooms.find((x) => x.id === sel.id)!;
@@ -243,7 +246,8 @@ export async function calculate(roomIds: string[], quality: number) {
       if (!lums.length) { errs.push(`${r.name}: keine Leuchten`); tick(r.id, 1); continue; }
       try {
         const room = r.observers?.length ? r : { ...r, observers: standardObservers(r.poly) };
-        const res = await runCalc({ room, lums: lums.map((l) => ({ x: l.x, y: l.y, z: l.z, rot: l.rot, typeId: l.typeId })), types, quality }, (f) => tick(r.id, f));
+        const furniture = p.furniture.filter((f) => f.floorId === r.floorId && inside(r.poly, f.x, f.y));
+        const res = await runCalc({ room, furniture, lums: lums.map((l) => ({ x: l.x, y: l.y, z: l.z, rot: l.rot, typeId: l.typeId })), types, quality }, (f) => tick(r.id, f));
         done.push(res);
       } catch (e) { errs.push(`${r.name}: ${(e as Error).message}`); }
       tick(r.id, 1);
@@ -267,4 +271,51 @@ export function addObserver(x: number, y: number) {
 }
 export function setStandardObservers(roomId: string) {
   store.edit((q) => dropResults({ ...q, rooms: q.rooms.map((r) => (r.id === roomId ? { ...r, observers: standardObservers(r.poly) } : r)) }, [roomId]));
+}
+
+// ------------- furniture
+export const FURN: Record<string, { name: string; w: number; d: number; z0: number; z1: number; rho: number; task: boolean }> = {
+  desk160: { name: 'Schreibtisch 160 × 80', w: 1.6, d: 0.8, z0: 0.72, z1: 0.75, rho: 0.5, task: true },
+  desk140: { name: 'Schreibtisch 140 × 70', w: 1.4, d: 0.7, z0: 0.72, z1: 0.75, rho: 0.5, task: true },
+  meet: { name: 'Besprechungstisch 240 × 100', w: 2.4, d: 1.0, z0: 0.72, z1: 0.75, rho: 0.5, task: true },
+  work: { name: 'Werkbank 200 × 75', w: 2.0, d: 0.75, z0: 0.0, z1: 0.9, rho: 0.4, task: true },
+  cab: { name: 'Schrank 80 × 42, 200 hoch', w: 0.8, d: 0.42, z0: 0, z1: 2.0, rho: 0.6, task: false },
+  cabLow: { name: 'Sideboard 160 × 45, 75 hoch', w: 1.6, d: 0.45, z0: 0, z1: 0.75, rho: 0.6, task: false },
+  shelf: { name: 'Regal 90 × 35, 200 hoch', w: 0.9, d: 0.35, z0: 0, z1: 2.0, rho: 0.4, task: false },
+  wall: { name: 'Stellwand 160, 150 hoch', w: 1.6, d: 0.05, z0: 0, z1: 1.5, rho: 0.5, task: false },
+  chair: { name: 'Stuhl (Sitzfläche)', w: 0.5, d: 0.5, z0: 0.42, z1: 0.47, rho: 0.3, task: false },
+  block: { name: 'Quader 100 × 100 × 100', w: 1, d: 1, z0: 0, z1: 1, rho: 0.5, task: false },
+};
+
+const furnRooms = (p: Project, fs: Furniture[]) => [...new Set(fs.map((f) => roomAt(p, f.floorId, f.x, f.y)?.id).filter(Boolean) as string[])];
+
+export function addFurniture(x: number, y: number) {
+  const kind = U().furnKind, t = FURN[kind] || FURN.desk160, f0 = U().floorId;
+  const f: Furniture = { id: uid('m'), floorId: f0, kind, name: t.name, x, y, w: t.w, d: t.d, z0: t.z0, z1: t.z1, rot: 0, rho: t.rho, task: t.task };
+  store.edit((p) => dropResults({ ...p, furniture: [...p.furniture, f] }, furnRooms(p, [f])));
+  store.ui({ sel: { kind: 'furn', id: f.id }, status: `${t.name} gesetzt` });
+}
+
+export function updateFurniture(ids: string[], patch: Partial<Furniture> | ((f: Furniture) => Partial<Furniture>), undoable = true) {
+  const fn = (p: Project) => {
+    const before = p.furniture.filter((f) => ids.includes(f.id));
+    const furniture = p.furniture.map((f) => (ids.includes(f.id) ? { ...f, ...(typeof patch === 'function' ? patch(f) : patch) } : f));
+    const after = furniture.filter((f) => ids.includes(f.id));
+    return dropResults({ ...p, furniture }, [...furnRooms(p, before), ...furnRooms(p, after)]);
+  };
+  if (undoable) store.edit(fn); else store.set(fn);
+}
+
+export function deleteFurniture(id: string) {
+  store.edit((p) => dropResults({ ...p, furniture: p.furniture.filter((f) => f.id !== id) }, furnRooms(p, p.furniture.filter((f) => f.id === id))));
+  store.ui({ sel: null, status: 'Möbel gelöscht' });
+}
+
+/** Opens a project file given by path (double-click on a .lpj file). */
+export async function openPath(path: string) {
+  if (!(await askDiscard())) return;
+  const f = await window.lp.readFile(path);
+  if (!f) { status(`Datei nicht lesbar: ${path}`); return; }
+  try { store.load(deserialize(decodeText(f.data)), f.path); status(`Geöffnet: ${f.name}`); window.dispatchEvent(new Event('lp-fit')); }
+  catch (e) { status('Fehler beim Öffnen: ' + (e as Error).message); }
 }

@@ -97,6 +97,28 @@ export interface Lum {
   rot: number;
 }
 
+/** furniture as a box from z0 to z1 (a table top is a thin box at desk height) */
+export interface Furniture {
+  id: string;
+  floorId: string;
+  kind: string;
+  name: string;
+  x: number;
+  y: number;
+  /** size along the local x axis and local y axis, m */
+  w: number;
+  d: number;
+  z0: number;
+  z1: number;
+  /** rotation, degrees */
+  rot: number;
+  rho: number;
+  /** evaluate the top surface as a task area */
+  task: boolean;
+}
+
+export interface TaskResult { id: string; name: string; Em: number; Emin: number; Emax: number; U0: number; n: number; pts: [number, number, number][] }
+
 export interface SurfaceResult { name: string; rho: number; E: number; Emin: number; Emax: number; L: number }
 
 export interface PatchOut { c: number[]; du: number[]; dv: number[]; n: number[]; L: number; s: number }
@@ -115,6 +137,7 @@ export interface RoomResult {
   quality: number;
   patchOut?: PatchOut[];
   ugr?: UgrResult[];
+  tasks?: TaskResult[];
 }
 
 export interface Project {
@@ -125,6 +148,7 @@ export interface Project {
   rooms: Room[];
   types: LumType[];
   lums: Lum[];
+  furniture: Furniture[];
   results: Record<string, RoomResult>;
   activeTypeId: string | null;
 }

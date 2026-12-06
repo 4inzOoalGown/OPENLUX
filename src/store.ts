@@ -3,8 +3,8 @@ import type { Floor, Lum, LumType, Project, Room, RoomResult, Underlay } from '.
 import { b64ToF32, b64ToU16, f32ToB64, u16ToB64, uid } from './util';
 import { genericTypes } from './photometry';
 
-export type Tool = 'select' | 'room' | 'rect' | 'lum' | 'obs' | 'scale';
-export type Sel = { kind: 'room' | 'lum' | 'type' | 'underlay' | 'floor'; id: string } | null;
+export type Tool = 'select' | 'room' | 'rect' | 'lum' | 'obs' | 'furn' | 'scale';
+export type Sel = { kind: 'room' | 'lum' | 'type' | 'underlay' | 'floor' | 'furn'; id: string } | null;
 
 export interface UIState {
   floorId: string;
@@ -19,18 +19,19 @@ export interface UIState {
   busy: string | null;
   progress: number;
   status: string;
+  furnKind: string;
 }
 
 export function newProject(): Project {
   const f: Floor = { id: uid('f'), name: 'Erdgeschoss', elevation: 0, height: 2.8 };
   const types = genericTypes();
-  return { version: 1, name: 'Neues Projekt', floors: [f], underlays: [], rooms: [], types, lums: [], results: {}, activeTypeId: types[0].id };
+  return { version: 1, name: 'Neues Projekt', floors: [f], underlays: [], rooms: [], types, lums: [], furniture: [], results: {}, activeTypeId: types[0].id };
 }
 
 let project: Project = newProject();
 let ui: UIState = {
   floorId: project.floors[0].id, tool: 'select', sel: null, multi: [], view: '2d', showColors: true, showValues: true,
-  filePath: null, dirty: false, busy: null, progress: 0, status: 'Bereit',
+  filePath: null, dirty: false, busy: null, progress: 0, status: 'Bereit', furnKind: 'desk160',
 };
 const subs = new Set<() => void>();
 const emit = () => subs.forEach((f) => f());
@@ -69,7 +70,7 @@ function fixUi() {
   ui = { ...ui, multi: ui.multi.filter((id) => project.lums.some((l) => l.id === id)), dirty: true };
 }
 function exists(s: NonNullable<Sel>) {
-  const list: { id: string }[] = s.kind === 'room' ? project.rooms : s.kind === 'lum' ? project.lums : s.kind === 'type' ? project.types : s.kind === 'underlay' ? project.underlays : project.floors;
+  const list: { id: string }[] = s.kind === 'room' ? project.rooms : s.kind === 'lum' ? project.lums : s.kind === 'furn' ? project.furniture : s.kind === 'type' ? project.types : s.kind === 'underlay' ? project.underlays : project.floors;
   return list.some((x) => x.id === s.id);
 }
 
@@ -100,7 +101,7 @@ export function deserialize(txt: string): Project {
   const o = JSON.parse(txt);
   if (!o || o.version !== 1 || !Array.isArray(o.floors)) throw new Error('Keine Lichtplaner-Projektdatei');
   const p: Project = {
-    version: 1, name: o.name || 'Projekt', floors: o.floors, rooms: o.rooms || [], types: o.types || [], lums: o.lums || [],
+    version: 1, name: o.name || 'Projekt', floors: o.floors, rooms: o.rooms || [], types: o.types || [], lums: o.lums || [], furniture: o.furniture || [],
     results: o.results || {}, activeTypeId: o.activeTypeId ?? null,
     underlays: (o.underlays || []).map((u: UnderlayFile) => ({ ...u, segs: b64ToF32(u.segs), layerOf: b64ToU16(u.layerOf) })),
   };

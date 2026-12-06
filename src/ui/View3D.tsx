@@ -106,6 +106,14 @@ export default function View3D() {
         c.group.add(new THREE.Line(e, new THREE.LineBasicMaterial({ color: 0x8a4a1d })));
       }
     }
+    // furniture (in the luminance render the furniture faces come from the radiosity patches)
+    for (const f of p.furniture.filter((q) => q.floorId === floor.id)) {
+      const inLum = !ui.showColors && rooms.some((r) => p.results[r.id]?.patchOut && ccw(r.poly).length && p.results[r.id]!.patchOut!.some((q) => q.s === 3));
+      if (inLum) continue;
+      const m = new THREE.Mesh(new THREE.BoxGeometry(f.w, f.d, Math.max(0.01, f.z1 - f.z0)), new THREE.MeshLambertMaterial({ color: f.z1 > 1.2 ? 0x9c8a72 : 0xc8b79c }));
+      m.position.set(f.x, f.y, (f.z0 + f.z1) / 2); m.rotation.z = f.rot * Math.PI / 180;
+      c.group.add(m);
+    }
     // luminaires
     for (const l of p.lums.filter((q) => q.floorId === floor.id)) {
       const t = p.types.find((q) => q.id === l.typeId);

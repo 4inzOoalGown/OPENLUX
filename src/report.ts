@@ -23,6 +23,10 @@ function planPng(p: Project, r: Room, res: RoomResult): string {
   g.globalCompositeOperation = 'destination-over'; g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
   g.globalCompositeOperation = 'source-over';
   g.strokeStyle = '#15171a'; g.lineWidth = 2; g.beginPath(); r.poly.forEach(([x, y], i) => (i ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y)))); g.closePath(); g.stroke();
+  p.furniture.filter((f) => f.floorId === r.floorId && inside(r.poly, f.x, f.y)).forEach((f) => {
+    g.save(); g.translate(X(f.x), Y(f.y)); g.rotate(-f.rot * Math.PI / 180); g.fillStyle = 'rgba(176,156,128,0.35)'; g.strokeStyle = '#5c4d3a'; g.lineWidth = 1;
+    g.fillRect(-f.w * s / 2, -f.d * s / 2, f.w * s, f.d * s); g.strokeRect(-f.w * s / 2, -f.d * s / 2, f.w * s, f.d * s); g.restore();
+  });
   p.lums.filter((l) => l.floorId === r.floorId && inside(r.poly, l.x, l.y)).forEach((l) => {
     const t = p.types.find((q) => q.id === l.typeId); const L = Math.max(t?.L || 0.2, 0.15) * s, Wd = Math.max(t?.W || 0.2, 0.15) * s;
     g.save(); g.translate(X(l.x), Y(l.y)); g.rotate(-l.rot * Math.PI / 180); g.fillStyle = '#fffdf0'; g.strokeStyle = '#15171a'; g.lineWidth = 1.2; g.fillRect(-L / 2, -Wd / 2, L, Wd); g.strokeRect(-L / 2, -Wd / 2, L, Wd); g.restore();
@@ -68,6 +72,9 @@ export function buildReport(p: Project): string {
       h += `<h3>UGR-Blendung (Grenzwert ${fmt(lim)})</h3><table><thead><tr><th>Beobachter</th><th>Position x / y</th><th>Augenhöhe</th><th>Blickrichtung</th><th>Lb</th><th>UGR</th></tr></thead><tbody>${res.ugr.map((u, i) => `<tr><td>${i + 1}</td><td>${fmt(u.x, 2)} / ${fmt(u.y, 2)} m</td><td>${fmt(u.h, 2)} m</td><td>${fmt(u.dir)}°</td><td>${fmt(u.Lb, 1)} cd/m²</td><td class="${u.ugr != null && u.ugr > lim ? 'bad' : 'ok'}">${u.ugr == null ? '< 10' : fmt(u.ugr, 1)}</td></tr>`).join('')}</tbody></table><p class="muted">UGR nach CIE 117 mit Neuwerten, Hintergrundleuchtdichte aus dem Indirektlicht am Auge, Positionsindex nach Guth (Näherungsformel).</p>`;
     }
     h += `<h3>Falschfarben und Rasterwerte auf der Nutzebene (lx)</h3><img src="${planPng(p, r, res)}">`;
+    if (res.tasks?.length) {
+      h += `<h3>Arbeitsflächen auf Möbeln</h3><table><thead><tr><th>Arbeitsfläche</th><th>Punkte</th><th>Ē</th><th>Emin</th><th>Emax</th><th>U0</th></tr></thead><tbody>${res.tasks.map((t) => `<tr><td>${esc(t.name)}</td><td>${t.n}</td><td class="${t.Em >= r.targetEm ? 'ok' : 'bad'}">${fmt(t.Em)} lx</td><td>${fmt(t.Emin)} lx</td><td>${fmt(t.Emax)} lx</td><td class="${t.U0 >= r.targetU0 ? 'ok' : 'bad'}">${fmt(t.U0, 2)}</td></tr>`).join('')}</tbody></table>`;
+    }
     h += `<h3>Flächen</h3><table><thead><tr><th>Fläche</th><th>ρ</th><th>Ē</th><th>Emin</th><th>Emax</th><th>L̄ cd/m²</th></tr></thead><tbody>${res.surfaces.map((s) => `<tr><td>${s.name}</td><td>${fmt(s.rho * 100)} %</td><td>${fmt(s.E)} lx</td><td>${fmt(s.Emin)} lx</td><td>${fmt(s.Emax)} lx</td><td>${fmt(s.L, 1)}</td></tr>`).join('')}</tbody></table>`;
     const gx = res.grid.xs, gy = res.grid.ys;
     if (gx.length <= 22) {

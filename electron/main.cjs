@@ -10,6 +10,16 @@ protocol.registerSchemesAsPrivileged([
 
 const DIST = path.join(__dirname, '..', 'dist');
 let win = null;
+const projectArg = (argv) => argv.slice(1).find((a) => /\.lpj$/i.test(a) && fs.existsSync(a)) || null;
+
+if (!app.requestSingleInstanceLock()) { app.quit(); }
+app.on('second-instance', (_e, argv) => {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.focus();
+  const f = projectArg(argv);
+  if (f) win.webContents.send('open-path', f);
+});
 
 function createWindow() {
   win = new BrowserWindow({
@@ -19,6 +29,7 @@ function createWindow() {
     minHeight: 700,
     title: 'Lichtplaner',
     backgroundColor: '#e9e9e6',
+    icon: path.join(__dirname, '..', 'build', 'icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -100,6 +111,7 @@ ipcMain.handle('print-pdf', async (_e, opts) => {
 });
 
 ipcMain.handle('set-title', (_e, t) => { if (win) win.setTitle(t); });
+ipcMain.handle('initial-file', () => projectArg(process.argv));
 
 ipcMain.handle('confirm', async (_e, opts) => {
   const r = await dialog.showMessageBox(win, {
