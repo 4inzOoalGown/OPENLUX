@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld('lp', {
   libSave: (json) => ipcRenderer.invoke('lib-save', json),
   openLum: (opts) => ipcRenderer.invoke('open-lum', opts),
   readLumPaths: (paths) => ipcRenderer.invoke('read-lum-paths', paths),
+  watchDownloads: (on) => ipcRenderer.invoke('watch-downloads', on),
+  onLumArrived: (cb) => ipcRenderer.on('lum-arrived', (_e, files) => cb(files)),
   pathOf: (file) => { try { return webUtils.getPathForFile(file); } catch { return ''; } },
   onOpenPath: (cb) => ipcRenderer.on('open-path', (_e, p) => cb(p)),
 });

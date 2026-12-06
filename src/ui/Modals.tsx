@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { CadData } from '../cad/import';
 import { UNIT_FACTOR, UNIT_NAMES, guessUnits } from '../cad/import';
-import { addFromLibrary, addUnderlay, importLumToLibrary, saveType } from '../actions';
+import { addFromLibrary, addUnderlay, importLumToLibrary, saveType, setWatch } from '../actions';
 import { MAKER_LINKS, builtinLibrary, removeFromLibrary, useLibrary, type LibEntry } from '../library';
 import { store, useStore, dropResults } from '../store';
 import type { LumType, ManualSpec, V2 } from '../types';
@@ -176,6 +176,7 @@ export function LibraryDialog({ onClose }: { onClose: () => void }) {
   return (
     <Modal title={`Leuchtenbibliothek (${own.length} eigene, ${lib.length - own.length} generische)`} onClose={onClose} wide>
       <p className="muted">Die Bibliothek bleibt auf diesem PC und steht in jedem Projekt zur Verfügung. Leuchten, die du ins Projekt lädst, landen automatisch auch hier.</p>
+      <WatchToggle />
       <div className="row2">
         <button className="btn sm" onClick={() => importLumToLibrary(false)}>Dateien hinzufügen (LDT, IES, GLDF, ZPF, ZIP)</button>
         <button className="btn sm" onClick={() => importLumToLibrary(true)}>Ganzen Ordner hinzufügen</button>
@@ -224,5 +225,16 @@ export function LibraryDialog({ onClose }: { onClose: () => void }) {
       </div>
       <div className="acts"><button className="btn" onClick={onClose}>Schliessen</button></div>
     </Modal>
+  );
+}
+
+function WatchToggle() {
+  const { ui } = useStore();
+  const on = !!ui.watchDir;
+  return (
+    <label className={'watch' + (on ? ' on' : '')}>
+      <input type="checkbox" checked={on} onChange={(e) => void setWatch(e.target.checked)} />
+      <span><b>Downloads automatisch übernehmen</b><small>{on ? `Neue LDT-, IES-, GLDF-, ZPF- und ZIP-Dateien in ${ui.watchDir} kommen sofort in die Bibliothek. Einfach auf der Herstellerseite herunterladen.` : 'Aus: Dateien von Hand hinzufügen oder ins Fenster ziehen.'}</small></span>
+    </label>
   );
 }

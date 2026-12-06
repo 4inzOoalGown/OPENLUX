@@ -7,7 +7,7 @@ import View3D from './View3D';
 import { Props, Sidebar } from './Panels';
 import { ImportDialog, LibraryDialog, LumEditor, ScaleDialog } from './Modals';
 import { loadLibrary } from '../library';
-import { calculate, handleDrop, newFile, openProject, pickPlan, saveProject } from '../actions';
+import { calculate, handleDrop, initWatch, newFile, openProject, pickPlan, saveProject } from '../actions';
 import { buildReport } from '../report';
 import { fmt } from '../util';
 
@@ -34,7 +34,7 @@ export default function App() {
   const [libOpen, setLibOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
 
-  useEffect(() => { void loadLibrary(); const f = () => setLibOpen(true); window.addEventListener('lp-library', f); return () => window.removeEventListener('lp-library', f); }, []);
+  useEffect(() => { void loadLibrary(); void initWatch(); const f = () => setLibOpen(true); window.addEventListener('lp-library', f); return () => window.removeEventListener('lp-library', f); }, []);
   useEffect(() => {
     let depth = 0;
     const over = (e: DragEvent) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); };

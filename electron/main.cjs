@@ -165,6 +165,42 @@ ipcMain.handle('open-lum', async (_e, opts) => {
 });
 ipcMain.handle('read-lum-paths', (_e, paths) => { const out = []; for (const f of paths || []) collect(f, out); return out; });
 
+// ---------- watch the Downloads folder: new luminaire files go straight into the library
+const WATCH_RE = /\.(ldt|ies|gldf|zpf|zip)$/i;
+let watcher = null;
+const seen = new Map();
+function watchDir() {
+  const arg = process.argv.find((a) => a.startsWith('--lp-watch='));
+  if (arg) return arg.slice('--lp-watch='.length);
+  return TEST ? null : app.getPath('downloads'); // the test mode never touches the real Downloads folder
+}
+function startWatch() {
+  if (watcher) return watchDir();
+  const dir = watchDir();
+  if (!dir) return null;
+  try {
+    watcher = fs.watch(dir, (_ev, name) => {
+      if (!name || !WATCH_RE.test(name) || /\.(crdownload|part|tmp)$/i.test(name)) return;
+      const file = path.join(dir, name);
+      clearTimeout(seen.get(file));
+      // wait until the browser has finished writing the file
+      seen.set(file, setTimeout(() => {
+        seen.delete(file);
+        let st; try { st = fs.statSync(file); } catch { return; }
+        if (!st.isFile() || st.size === 0) return;
+        const out = []; collect(file, out);
+        if (out.length && win) win.webContents.send('lum-arrived', out);
+      }, 1200));
+    });
+  } catch { watcher = null; }
+  return dir;
+}
+ipcMain.handle('watch-downloads', (_e, on) => {
+  if (on) return startWatch();
+  if (watcher) { watcher.close(); watcher = null; }
+  return null;
+});
+
 ipcMain.handle('set-title', (_e, t) => { if (win) win.setTitle(t); });
 ipcMain.handle('initial-file', () => projectArg(process.argv));
 

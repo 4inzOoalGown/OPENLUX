@@ -22,6 +22,8 @@ declare global {
       openLum(o: { folder?: boolean }): Promise<{ name: string; from?: string; data: Uint8Array }[] | null>;
       readLumPaths(paths: string[]): Promise<{ name: string; from?: string; data: Uint8Array }[]>;
       pathOf(file: File): string;
+      watchDownloads(on: boolean): Promise<string | null>;
+      onLumArrived(cb: (files: { name: string; from?: string; data: Uint8Array }[]) => void): void;
       onOpenPath(cb: (p: string) => void): void;
     };
   }
@@ -512,4 +514,28 @@ export function wallFromPlan(x: number, y: number): boolean {
   store.edit((q) => ({ ...q, walls: [...q.walls.map((w) => (moved.has(w.id) ? { ...w, ...moved.get(w.id) } : w)), wall] }));
   status(`Wand übernommen: ${(Math.hypot(p2[0] - p1[0], p2[1] - p1[1])).toFixed(2)} m lang, ${Math.round(t * 100)} cm dick${moved.size ? ', Ecke verbunden' : ''}`);
   return true;
+}
+
+// ------------- Downloads folder watch
+const WATCH_KEY = 'lp-watch-downloads';
+export const watchEnabled = () => { try { return localStorage.getItem(WATCH_KEY) !== '0'; } catch { return true; } };
+export async function setWatch(on: boolean) {
+  try { localStorage.setItem(WATCH_KEY, on ? '1' : '0'); } catch { /* ignore */ }
+  const dir = await window.lp?.watchDownloads?.(on);
+  store.ui({ watchDir: on ? dir ?? null : null });
+  return dir;
+}
+let watchHooked = false;
+export async function initWatch() {
+  if (!window.lp?.watchDownloads) return;
+  if (!watchHooked) {
+    watchHooked = true;
+    window.lp.onLumArrived(async (files) => {
+      const { ok, bad } = parseLumFiles(files);
+      const added = await addToLibrary(ok, files[0]?.from);
+      const names = ok.slice(0, 3).map((t) => t.name).join(', ');
+      store.ui({ status: added ? `Aus Downloads in die Bibliothek übernommen: ${added} Leuchte(n)${names ? ` (${names}${ok.length > 3 ? ' …' : ''})` : ''}` : ok.length ? 'Download erkannt, diese Leuchten sind schon in der Bibliothek' : `Download nicht lesbar: ${bad[0] ?? ''}` });
+    });
+  }
+  if (watchEnabled()) await setWatch(true);
 }

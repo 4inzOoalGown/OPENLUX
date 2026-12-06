@@ -23,6 +23,7 @@ export interface UIState {
   wallT: number;
   wallH: number | null;
   wallAlign: 'center' | 'left' | 'right';
+  watchDir: string | null;
   furnOver: Record<string, Partial<{ w: number; d: number; z0: number; z1: number; rho: number; task: boolean }>>;
 }
 
@@ -35,7 +36,7 @@ export function newProject(): Project {
 let project: Project = newProject();
 let ui: UIState = {
   floorId: project.floors[0].id, tool: 'select', sel: null, multi: [], view: '2d', showColors: true, showValues: true,
-  filePath: null, dirty: false, busy: null, progress: 0, status: 'Bereit', furnKind: 'desk160', wallT: 0.15, wallH: null, wallAlign: 'center', furnOver: {},
+  filePath: null, dirty: false, busy: null, progress: 0, status: 'Bereit', furnKind: 'desk160', wallT: 0.15, wallH: null, wallAlign: 'center', watchDir: null, furnOver: {},
 };
 const subs = new Set<() => void>();
 const emit = () => subs.forEach((f) => f());
