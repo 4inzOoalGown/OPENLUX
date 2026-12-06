@@ -13,4 +13,7 @@ const ies = ['IESNA:LM-63-2002', '[TEST] 2026', '[MANUFAC] Testwerk Licht AG', '
   '1 -1 1 37 7 1 2 0.2 0.2 0.1', '1 1 18.0', g.join(' '), hs.join(' '),
   ...hs.map(() => g.map((gm) => (gm >= 90 ? 0 : 2400 / Math.PI * 4 / 2 * Math.cos(gm * Math.PI / 180) ** 3).toFixed(2)).join(' '))].join('\r\n');
 writeFileSync(`${dir}/Testwerk_DL200.ies`, ies, 'latin1');
+const zpf = `<?xml version="1.0" encoding="utf-8"?>
+<zopf version="3.1.0"><Products><Product id="1"><ProductName>TESTWERK PANEL LED3600-840</ProductName><ProductOrderNo>42000001</ProductOrderNo><ProductManufacturer id="1">Zumtobel</ProductManufacturer><ProductTechnicalData><TotPower>27.5</TotPower></ProductTechnicalData></Product></Products><Photometries><Photometry id="P"><ContentType>EULUM</ContentType><File>42000001_(STD).ldt</File><Data><![CDATA[${ldt}]]></Data></Photometry></Photometries></zopf>`;
+writeFileSync(`${dir}/42000001.zpf`, zpf, 'utf8');
 console.log('ok');

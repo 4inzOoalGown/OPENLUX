@@ -1,6 +1,7 @@
 import { calcRoom, guthIndex } from '../src/calc/engine';
 import { manualPhot, parseLDT, compile, genericCatalog } from '../src/photometry';
 import { SegIndex, findSnap, parseDim } from '../src/ui/snap';
+import { parseZPF } from '../src/library';
 import { regionFromWalls, area as polyArea2 } from '../src/geometry';
 import type { LumType, Room } from '../src/types';
 
@@ -183,6 +184,17 @@ check('Guth-Index im Blickzentrum', guthIndex(0, 0), 1, 0.001);
   const okD = d1?.len === 3.25 && d2?.len === 4.5 && d2?.ang === 90 && d3?.w === 6 && d3?.h === 4 && d4?.x === 2 && d4?.y === 3;
   console.log(`${okD ? 'OK  ' : 'FAIL'} Masseingabe: 3,25 / 4.5<90 / 6x4 / 2;3 richtig gelesen`);
   if (!okD) fails++;
+}
+
+// 12) Zumtobel product file (.zpf): EULUMDAT inside XML
+{
+  const g = Array.from({ length: 19 }, (_, i) => i * 5);
+  const ldt = ['ZUMTOBEL', '1', '1', '1', '0', '19', '5', 'D1', 'TEST LED3000', '4711', 't.ldt', 'd', '600', '600', '50', '600', '600', '0', '0', '0', '0', '100', '100', '1', '0', '1', '1', 'LED', '3000', '4000', '80', '25', ...Array(10).fill('0.5'), '0', ...g.map(String), ...g.map((x) => (1000 / Math.PI * Math.cos(x * Math.PI / 180)).toFixed(3))].join('\n');
+  const xml = `<?xml version="1.0" encoding="utf-8"?>\n<zopf version="3.1.0"><Products><Product id="1"><ProductName>TEST A LED3000-840</ProductName><ProductOrderNo>42999999</ProductOrderNo><ProductManufacturer id="1">Zumtobel</ProductManufacturer><ProductTechnicalData><TotPower>24.5</TotPower></ProductTechnicalData></Product></Products><Photometries><Photometry id="X"><ContentType>EULUM</ContentType><File>42999999_(STD).ldt</File><Data><![CDATA[${ldt}]]></Data></Photometry></Photometries></zopf>`;
+  const t = parseZPF(xml, '1.zpf')[0];
+  const okZ = t.maker === 'Zumtobel' && t.name === 'TEST A LED3000-840 (42999999)' && t.watt === 24.5 && Math.abs(compile(t.phot).flux - 3000) < 5;
+  console.log(`${okZ ? 'OK  ' : 'FAIL'} Zumtobel-ZPF: ${t.maker} | ${t.name} | ${t.watt} W | ${compile(t.phot).flux.toFixed(0)} lm`);
+  if (!okZ) fails++;
 }
 
 function cross(a: number[], b: number[]): [number, number, number] { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }

@@ -123,7 +123,7 @@ const LIB = () => path.join(app.getPath('userData'), 'leuchtenbibliothek.json');
 ipcMain.handle('lib-load', () => { try { return fs.readFileSync(LIB(), 'utf8'); } catch { return '[]'; } });
 ipcMain.handle('lib-save', (_e, json) => { fs.mkdirSync(path.dirname(LIB()), { recursive: true }); fs.writeFileSync(LIB(), json); return LIB(); });
 
-const LUM_RE = /\.(ldt|ies)$/i;
+const LUM_RE = /\.(ldt|ies|zpf)$/i;
 /** reads .ldt/.ies entries from a ZIP archive (stored or deflated) */
 function zipEntries(buf, zipName) {
   const out = [];
@@ -157,7 +157,7 @@ function collect(file, out) {
 ipcMain.handle('open-lum', async (_e, opts) => {
   const r = await dialog.showOpenDialog(win, opts?.folder
     ? { title: 'Ordner mit Leuchtendaten wählen', properties: ['openDirectory'] }
-    : { title: 'Leuchtendaten laden', filters: [{ name: 'Leuchtendaten (LDT, IES, ZIP)', extensions: ['ldt', 'ies', 'zip'] }], properties: ['openFile', 'multiSelections'] });
+    : { title: 'Leuchtendaten laden', filters: [{ name: 'Leuchtendaten (LDT, IES, ZPF, ZIP)', extensions: ['ldt', 'ies', 'zpf', 'zip'] }], properties: ['openFile', 'multiSelections'] });
   if (r.canceled || !r.filePaths.length) return null;
   const out = [];
   for (const f of r.filePaths) collect(f, out);

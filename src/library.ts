@@ -48,7 +48,9 @@ export function parseLumFiles(files: RawLumFile[]): { ok: LumType[]; bad: string
   const ok: LumType[] = [], bad: string[] = [];
   for (const f of files) {
     try {
-      const t = parseLumFile(decodeText(f.data), f.name);
+      const txt = decodeText(f.data);
+      if (/\.zpf$/i.test(f.name) || /^\s*(<\?xml[^>]*>\s*)?<zopf[\s>]/.test(txt)) { ok.push(...parseZPF(txt, f.name)); continue; }
+      const t = parseLumFile(txt, f.name);
       if (!t.maker && f.from) t.maker = guessMaker(f.from);
       ok.push(t);
     } catch (e) { bad.push(`${f.name}: ${(e as Error).message}`); }
@@ -63,7 +65,7 @@ function guessMaker(from: string) {
 }
 
 export const MAKER_LINKS: { name: string; url: string; note: string }[] = [
-  { name: 'Zumtobel', url: 'https://www.zumtobel.com', note: 'Produkt öffnen, „Downloads“, Lichtplanungsdaten (LDT)' },
+  { name: 'Zumtobel', url: 'https://www.zumtobel.com/com-de/produkte.html', note: 'Produktfamilie öffnen, Artikelliste aufklappen, bei jeder Leuchte auf „Z→“ klicken (.zpf), die Dateien ins Programm ziehen' },
   { name: 'Regent (CH)', url: 'https://www.regent.ch', note: 'Produktseite, Downloads, EULUMDAT' },
   { name: 'Ribag (CH)', url: 'https://www.ribag.com', note: 'Produktseite, Downloads, LDT' },
   { name: 'Trilux', url: 'https://www.trilux.com', note: 'Produktseite, Lichttechnische Daten' },
@@ -82,4 +84,28 @@ let builtins: LibEntry[] | null = null;
 export function builtinLibrary(): LibEntry[] {
   if (!builtins) builtins = genericCatalog().map((t) => ({ ...t, added: '', lmw: t.watt > 0 ? compile(t.phot).flux / t.watt : undefined }));
   return builtins;
+}
+
+/**
+ * Zumtobel product file (.zpf, XML): contains the EULUMDAT data of the luminaire in <Photometry><Data><![CDATA[...]]>.
+ * Name, manufacturer and power come from the product data.
+ */
+export function parseZPF(xml: string, fileName = ''): LumType[] {
+  const tag = (t: string) => (xml.match(new RegExp(`<${t}[^>]*>([^<]*)</${t}>`)) || [])[1]?.trim() || '';
+  const name = tag('ProductName'), maker = tag('ProductManufacturer') || 'Zumtobel', order = tag('ProductOrderNo');
+  const power = parseFloat(tag('TotPower').replace(',', '.'));
+  const out: LumType[] = [];
+  const re = /<ContentType>\s*EULUM\s*<\/ContentType>\s*<File>([^<]*)<\/File>\s*<Data><!\[CDATA\[([\s\S]*?)\]\]><\/Data>/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(xml))) {
+    const t = parseLumFile(m[2], m[1] || fileName);
+    t.name = (name || t.name) + (order ? ` (${order})` : '');
+    t.maker = maker;
+    if (Number.isFinite(power) && power > 0) t.watt = power;
+    t.fileName = fileName || m[1];
+    out.push(t);
+    break; // first operating mode (standard)
+  }
+  if (!out.length) throw new Error('keine EULUMDAT-Lichtverteilung in der ZPF-Datei');
+  return out;
 }

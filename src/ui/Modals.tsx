@@ -177,7 +177,7 @@ export function LibraryDialog({ onClose }: { onClose: () => void }) {
     <Modal title={`Leuchtenbibliothek (${own.length} eigene, ${lib.length - own.length} generische)`} onClose={onClose} wide>
       <p className="muted">Die Bibliothek bleibt auf diesem PC und steht in jedem Projekt zur Verfügung. Leuchten, die du ins Projekt lädst, landen automatisch auch hier.</p>
       <div className="row2">
-        <button className="btn sm" onClick={() => importLumToLibrary(false)}>Dateien hinzufügen (LDT, IES, ZIP)</button>
+        <button className="btn sm" onClick={() => importLumToLibrary(false)}>Dateien hinzufügen (LDT, IES, ZPF, ZIP)</button>
         <button className="btn sm" onClick={() => importLumToLibrary(true)}>Ganzen Ordner hinzufügen</button>
         <button className="btn sm" onClick={() => setLinks(!links)}>{links ? 'Herstellerseiten ausblenden' : 'Herstellerseiten'}</button>
       </div>
